@@ -1,5 +1,19 @@
 # LIZA 3.2 | Windows controls
 
+## Version downloads
+
+Use **3.2** for the latest controls. Each link below preserves the project at a specific commit. Extract the ZIP into its own folder and run the listed file. Close other versions first to avoid duplicate microphone commands. Versions 2 and 3 share local memory, so switching versions does not restore old conversations.
+
+| Version | Snapshot | Launch file | Main change |
+|---|---|---|---|
+| 3.2 | [Download ZIP](https://github.com/Fo-Bhuvan/L-I-S-A/archive/aa5e153f346c2c46508d4fd498354664f385a11d.zip) | [LIZA3.pyw](https://github.com/Fo-Bhuvan/L-I-S-A/blob/aa5e153f346c2c46508d4fd498354664f385a11d/LIZA3.pyw) | Windows volume, app closing and Spotify controls |
+| 3.1 | [Download ZIP](https://github.com/Fo-Bhuvan/L-I-S-A/archive/74ffacb90c2c09cde9e2db5798c1ca64c4edea96.zip) | [LIZA3.pyw](https://github.com/Fo-Bhuvan/L-I-S-A/blob/74ffacb90c2c09cde9e2db5798c1ca64c4edea96/LIZA3.pyw) | Auto-send and desktop shortcuts |
+| 3.0 | [Download ZIP](https://github.com/Fo-Bhuvan/L-I-S-A/archive/94b98fa7945bf6fdc7a5c488105660df338b56d2.zip) | [LIZA3.pyw](https://github.com/Fo-Bhuvan/L-I-S-A/blob/94b98fa7945bf6fdc7a5c488105660df338b56d2/LIZA3.pyw) | Female voice and preview |
+| 2.0 | [Download ZIP](https://github.com/Fo-Bhuvan/L-I-S-A/archive/36412adf9b89b5258210d060414004a530715706.zip) | [LIZA2.pyw](https://github.com/Fo-Bhuvan/L-I-S-A/blob/36412adf9b89b5258210d060414004a530715706/LIZA2.pyw) | Wake phrase and local memory |
+| 1.0 | [Download ZIP](https://github.com/Fo-Bhuvan/L-I-S-A/archive/fc55620052a34086f3c05002449566fded066c7b.zip) | [LIZA.pyw](https://github.com/Fo-Bhuvan/L-I-S-A/blob/fc55620052a34086f3c05002449566fded066c7b/LIZA.pyw) | Original desktop assistant |
+
+## Latest setup
+
 [Download ZIP](https://github.com/Fo-Bhuvan/L-I-S-A/archive/refs/heads/main.zip), extract, close the old app and open LIZA3.pyw. Check the title says 3.2. No extra Python packages. Requires Windows PowerShell and Windows 11 for the intended setup.
 
 ## Test on your laptop
