@@ -1,3 +1,16 @@
+# LIZA 3.2 | Windows controls
+
+[Download ZIP](https://github.com/Fo-Bhuvan/L-I-S-A/archive/refs/heads/main.zip), extract, close the old app and open LIZA3.pyw. Check the title says 3.2. No extra Python packages. Requires Windows PowerShell and Windows 11 for the intended setup.
+
+## Test on your laptop
+
+1. Type **set volume to 25%**, then **check volume**. Compare the displayed result with the Windows output slider. Volume replies are silent. This controls the default output, separate from Spotify's own slider. Positive levels unmute. **Max volume** sets 100%, so remove headphones first.
+2. Open an empty Notepad window and say **Hey Liza close Notepad**. LIZA requests a normal window close. Respond to any save prompts. Background apps may stay running. Use the process name for unfamiliar apps. Multiple matching processes or elevated windows can prevent closing.
+3. Play a song in Spotify desktop. Try **Spotify next song**, **previous song on Spotify**, **pause Spotify**, and **resume Spotify**. Explicit Spotify commands require its Windows media session. Generic next/previous prefers Spotify then the current player. A player may restrict skipping or delay track metadata. Named song selection is unavailable.
+4. If typing works but speech fails, check the recognized wording in the chat. Unsupported requests can reach Ollama and are labeled chat only. Chat cannot control Windows.
+
+Run py test_liza3.py for automated logic checks. Windows device actions require local testing.
+
 # LIZA 3.1 | Hands-free submission and Windows shortcuts
 
 Download and extract the ZIP below, close the old app and launch the updated LIZA3.pyw. Existing notes and memory carry over.
