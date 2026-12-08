@@ -1,36 +1,48 @@
-# LIZA | Windows desktop assistant
+# LIZA — Windows desktop assistant
 
-Built by Bhuvan. The original project name is L-I-S-A.
+LIZA is a Python desktop assistant in the `L-I-S-A` repository. It uses Tkinter for its chat interface, handles a fixed set of built-in commands, and can send other prompts to an optional local Ollama model.
 
 ## Run on Windows 11
 
-1. Install [Python](https://www.python.org/downloads/windows/) 3.10 or newer with Tcl/Tk and the Python launcher. No pip packages required.
-2. Choose Code → Download ZIP on GitHub and extract everything.
-3. Open the extracted folder containing LIZA.pyw. Double-click it or open Terminal there and run `py LIZA.pyw`. Try `python LIZA.pyw` if py is unavailable.
-4. Type `help` and press Enter. Try `open calculator`, `note Study IoT`, `show notes`, or `search React tutorials`.
-5. For dictation, focus the input, press Win + H, allow microphone access and review the text before pressing Enter. Windows dictation may send audio to Microsoft. Enable Speak replies for Windows speech output.
+Install Python 3.10 or later with Tcl/Tk. Built-in commands need no pip packages or Ollama.
 
-## Optional local AI
+```powershell
+git clone https://github.com/Fo-Bhuvan/L-I-S-A.git
+cd L-I-S-A
+py LIZA.pyw
+```
 
-Install [Ollama](https://ollama.com/download/windows), launch it, reopen Terminal and run `ollama pull qwen2.5:1.5b`. Keep Ollama running. Ask a question in LIZA. First replies may take time on older laptops. If chat fails, check `ollama list` and restart Ollama.
+If the Python launcher is unavailable, use `python LIZA.pyw`. You can also download and extract the repository ZIP, then run the script from that folder.
 
-Unrecognized input goes to local Ollama. Chat includes up to five previous AI exchanges in memory. Use `clear chat` to reset. Notes remain in plain text at %USERPROFILE%/LIZA-notes.txt. Searches go to Google. Avoid storing secrets.
+## Commands
 
-Only listed commands trigger actions. AI responses cannot execute code. No wake word, remote power control, phone/watch integration or autonomous site building yet.
+| Try typing | Result |
+| --- | --- |
+| `help` | Show built-in commands |
+| `time` or `date` | Display the computer’s local time or date |
+| `open calculator`, `open notepad`, or `open explorer` | Launch the named Windows app |
+| `open github`, `open youtube`, or `open google` | Open the named site in your browser |
+| `search Python tutorials` | Open a Google search |
+| `note Review IoT notes` and `show notes` | Append a local note and display recent notes |
+| `clear chat` | Clear the chat pane and in-memory conversation history |
 
-## Original project vision
+For dictation, focus the input and press **Win + H** to use Windows voice typing. Enable **Speak replies** to hear responses through Windows speech synthesis.
 
-# L I S A
+## Optional local chat
 
-Learning Intelligent Smart Assistant
+Install and start [Ollama for Windows](https://ollama.com/download/windows), then run:
 
-LISA is my personal AI assistant inspired by J.A.R.V.I.S. and F.R.I.D.A.Y.
+```powershell
+ollama pull qwen2.5:1.5b
+ollama list
+```
 
-Mission:
-Create an AI capable of understanding natural language, remembering context, controlling devices securely, and helping me accomplish real-world tasks.
+Keep Ollama running and type a question that does not match a built-in command. LIZA uses the local chat endpoint at `127.0.0.1:11434` and includes up to five previous successful exchanges. If chat is unavailable, check that Ollama is running and the model appears in `ollama list`.
 
-Founder:
-Bhuvan
+## Implementation
 
-Started:
-06 August 2026
+[LIZA.pyw](LIZA.pyw) contains the Tkinter interface, command routing, Ollama client, and speech integration. A worker thread handles replies while Tkinter polls a queue for results. Built-in commands control a fixed list of apps and websites. Model responses appear as text and can be read aloud. Notes are stored in plain text at `%USERPROFILE%\LIZA-notes.txt`. Chat history is held in memory for the current session.
+
+## Smoke check
+
+Run `help` and `time`, open Calculator, then save and display a test note. With Ollama running, ask a general question and check that a reply appears. Run `clear chat` and confirm that the previous messages disappear.
