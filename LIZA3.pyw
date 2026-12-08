@@ -18,6 +18,7 @@ Remember I prefer Hinglish · memories · forget memories · clear chat
 Try “YouTube kholo”, “समय बताओ” or “सर्च पायथन”.
 Try study mode, coding mode, open downloads, open documents, open paint, open task manager, volume up/down, mute, play pause, next track or previous track.
 Auto-send submits to LIZA after 4 seconds without edits. Esc pauses it. Type and press Enter for deletion.
+Try max volume, set volume to 30%, check volume, close Notepad, Spotify next song, pause Spotify or resume Spotify. Max volume can be loud.
 Other questions use local Ollama. Search opens results in your browser."""
 
 def connect():
@@ -28,7 +29,132 @@ def connect():
 def recent(db,kind,n):
     return [x[0] for x in db.execute('SELECT body FROM log WHERE kind=? ORDER BY rowid DESC LIMIT ?', (kind,n))][::-1]
 
+
+CONTROL=r"""
+$ErrorActionPreference='Stop'
+[Console]::OutputEncoding=New-Object System.Text.UTF8Encoding($false)
+$op=$env:LIZA_OP
+$arg=$env:LIZA_ARG
+if($op -eq 'audio'){
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+[ComImport,Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class Enumerator {}
+[ComImport,Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface Devices { void Skip(); void GetDefaultAudioEndpoint(int flow,int role,out Device dev); }
+[ComImport,Guid("D666063F-1587-4E43-81F1-B948E807363F"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface Device { void Activate(ref Guid id,int ctx,IntPtr p,[MarshalAs(UnmanagedType.Interface)]out Volume v); }
+[ComImport,Guid("5CDF2C82-841E-4546-9722-0CF74078229A"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface Volume {
+ void A(); void B(); void C(); void D();
+ void Set(float value,IntPtr ctx); void F(); void Get(out float value);
+ void H(); void I(); void J(); void K();
+ void Mute(int value,IntPtr ctx); void Muted(out int value);
+}
+public static class Mixer {
+ public static string Run(string op){
+ Device d; Volume v; float level; int muted;
+ ((Devices)new Enumerator()).GetDefaultAudioEndpoint(0,1,out d);
+ Guid id=typeof(Volume).GUID; d.Activate(ref id,23,IntPtr.Zero,out v);
+ v.Get(out level); v.Muted(out muted);
+ if(op=="mute" || op=="unmute" || op=="toggle")
+ v.Mute(op=="mute"?1:op=="unmute"?0:1-muted,IntPtr.Zero);
+ else if(op!="read"){
+ int n=op=="up"?(int)Math.Round(level*100)+10:op=="down"?(int)Math.Round(level*100)-10:int.Parse(op);
+ n=Math.Max(0,Math.Min(100,n)); v.Set(n/100f,IntPtr.Zero);
+ if(n>0)v.Mute(0,IntPtr.Zero);
+ }
+ v.Get(out level); v.Muted(out muted);
+ return "Windows output: "+Math.Round(level*100)+"%"+(muted!=0?" (muted).":".");
+ }
+}
+'@
+[Mixer]::Run($arg)
+exit
+}
+if($op -eq 'close'){
+ $names=$arg.Split(',')
+ $apps=@(Get-Process | Where-Object {$_.MainWindowHandle -ne 0 -and $names -contains $_.ProcessName})
+ if(!$apps.Count){'No matching visible window. Try the app process name.';exit}
+ if($apps.Count -gt 1){'Multiple matching windows. Please close the intended one manually.';exit}
+ $app=$apps[0]
+ if(!$app.CloseMainWindow()){'Windows declined the close request.';exit}
+ Start-Sleep -Milliseconds 700
+ $app.Refresh()
+ if($app.HasExited -or $app.MainWindowHandle -eq 0){'Main window closed. Background processes may remain.'}
+ else{'Close requested. Check the window for a save prompt.'}
+ exit
+}
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$null=[Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager,Windows.Media.Control,ContentType=WindowsRuntime]
+$method=[System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {$_.Name -eq 'AsTask' -and $_.IsGenericMethod -and $_.GetGenericArguments().Count -eq 1 -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq ('IAsyncOperation' + [char]96 + '1')} | Select-Object -First 1
+function AwaitResult($async,$type){
+ $task=$method.MakeGenericMethod(@($type)).Invoke($null,@($async))
+ if(!$task.Wait(4000)){throw 'Media session timed out'}
+ $task.Result
+}
+$mgr=AwaitResult ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
+$session=$mgr.GetSessions() | Where-Object {$_.SourceAppUserModelId -match 'Spotify'} | Select-Object -First 1
+if(!$session -and $op -ne 'spotify'){$session=$mgr.GetCurrentSession()}
+if(!$session){'No matching media session. Start a song in Spotify desktop first.';exit}
+function Title {
+ $p=AwaitResult ($session.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
+ $p.Title
+}
+$before=Title
+if($arg -eq 'next'){$a=$session.TrySkipNextAsync()}
+elseif($arg -eq 'previous'){$a=$session.TrySkipPreviousAsync()}
+elseif($arg -eq 'pause'){$a=$session.TryPauseAsync()}
+elseif($arg -eq 'play'){$a=$session.TryPlayAsync()}
+else{$a=$session.TryTogglePlayPauseAsync()}
+if(!(AwaitResult $a ([bool]))){'Player declined the command. Check playback restrictions.';exit}
+Start-Sleep -Milliseconds 900
+$after=Title
+if($arg -in 'next','previous' -and (!$after -or $after -eq $before)){'Player accepted the request. Track change unconfirmed.'}
+else{"Player status: "+$session.GetPlaybackInfo().PlaybackStatus+" "+$after}
+"""
+
+def control(op,arg):
+    p=subprocess.run(ps(CONTROL),env=dict(os.environ,LIZA_OP=op,LIZA_ARG=arg),
+        capture_output=True,timeout=22,creationflags=0x08000000)
+    if p.returncode: return 'Could not verify Windows action: '+p.stderr.decode(errors='replace')[:280]
+    return p.stdout.decode(errors='replace').strip() or 'Windows returned no confirmation.'
+
+def action(k):
+    k=re.sub(r'\s+',' ',k.replace(',',' ')).strip()
+    k=re.sub(r'^(?:please |can you |could you )| please$','',k)
+    if k=='open spotify':
+        os.startfile('spotify:')
+        return 'Requested Spotify launch.'
+    m=re.fullmatch(r'(?:close|quit|exit) (.+)|(.+?) (?:band karo|close karo)',k)
+    if m:
+        name=(m[1] or m[2]).removesuffix('.exe')
+        aliases={'google chrome':'chrome','edge':'msedge','microsoft edge':'msedge','calculator':'calculatorapp,calc,calculator','paint':'mspaint','vs code':'code','visual studio code':'code','task manager':'taskmgr','word':'winword','settings':'systemsettings'}
+        if name in ('explorer','windows explorer','all','everything','all apps') or not re.fullmatch(r'[\w .-]+',name):
+            return 'Please name one regular app, such as close Notepad.'
+        return control('close',aliases.get(name,name))
+    audio={'mute':'mute','unmute':'unmute','toggle mute':'toggle','volume':'read','check volume':'read','current volume':'read','volume up':'up','increase volume':'up','volume down':'down','decrease volume':'down'}
+    if k in audio: return control('audio',audio[k])
+    if 'volume' in k or k in ('louder','quieter'):
+        if re.fullmatch(r'(?:(?:set|turn|make) )?(?:the |my )?(?:laptop |system )?(?:(?:max|maximum|full) volume|volume (?:to )?(?:max|maximum|full|one hundred(?: percent)?))(?: karo)?',k): return control('audio','100')
+        if re.fullmatch(r'(?:min volume|minimum volume|(?:set )?volume (?:to )?(?:min|minimum|zero))',k): return control('audio','0')
+        m=re.fullmatch(r'(?:(?:set|turn|change) )?(?:the |my )?(?:system |laptop )?volume(?: to| at)? (-?\d+) *(?:%|percent|per cent)?(?: karo)?',k)
+        if m and 0<=int(m[1])<=100: return control('audio',m[1])
+        if k in ('louder','quieter'): return control('audio','up' if k=='louder' else 'down')
+        return 'Try max volume, volume up, or set volume to 30 percent.'
+    player='spotify' if 'spotify' in k else 'media'
+    q=re.sub(r'\b(?:on|in|spotify|the|music|song|track|to)\b',' ',k)
+    q=' '.join(q.split())
+    commands={'next':'next','skip':'next','skip next':'next','change':'next','change to next':'next','go next':'next','go previous':'previous','play next':'next','previous':'previous','back':'previous','play previous':'previous','pause':'pause','play':'play','resume':'play','play pause':'toggle'}
+    if q in commands: return control(player,commands[q])
+    if player=='spotify' and k.startswith(('play ','skip ','change ','pause ','spotify ')):
+        return 'Try Spotify next song, previous song, pause Spotify or resume Spotify. Named song playback is unavailable.'
+    return None
+
+
 def desktop(k):
+    result=action(k)
+    if result is not None: return result
     root=Path(os.environ.get('SystemRoot',r'C:\Windows'))
     folders={'open downloads':'Downloads','open documents':'Documents','open desktop':'Desktop','open pictures':'Pictures'}
     programs={'open paint':'mspaint.exe','open task manager':'Taskmgr.exe','open snipping tool':'SnippingTool.exe'}
@@ -109,7 +235,7 @@ def run(s,language='Auto',spoken=False):
         except Exception as e: return 'Check Ollama and the installed model. '+str(e)
         db.execute('INSERT INTO log VALUES (?,?)',('chat',json.dumps([s,answer])))
         db.execute("DELETE FROM log WHERE kind='chat' AND rowid NOT IN (SELECT rowid FROM log WHERE kind='chat' ORDER BY rowid DESC LIMIT 5)")
-        return answer
+        return "Chat only (no laptop action taken) — "+answer
 
 def browse(url):
     return 'Opening browser.' if webbrowser.open(url) else 'Browser unavailable.'
@@ -188,7 +314,7 @@ def worker(s,lang,spoken,audio):
     try: answer=run(s,lang,spoken)
     except Exception as e: answer=str(e)
     events.put(('answer',answer))
-    if audio and len(answer)<2000: speak(answer)
+    if audio and len(answer)<2000 and not answer.startswith('Windows output:'): speak(answer.replace('Chat only (no laptop action taken) — ', 'Chat only. '))
     events.put(('done',))
 
 class App:
@@ -199,7 +325,7 @@ class App:
         self.until=0
         bg='#090f20'
         cyan='#69f4de'
-        r.title('LIZA  /  3.1')
+        r.title('LIZA  /  3.2')
         r.geometry('780x700')
         r.minsize(540,520)
         r.configure(bg=bg,padx=20,pady=14)
