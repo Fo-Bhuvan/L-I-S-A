@@ -1,3 +1,18 @@
+# LIZA 3.1 | Hands-free submission and Windows shortcuts
+
+Download and extract the ZIP below, close the old app and launch the updated LIZA3.pyw. Existing notes and memory carry over.
+
+Typed and Win + H input now submits to LIZA after four seconds without edits. Watch the countdown. Press Esc to turn off auto-send and keep your draft. Re-enable with the checkbox. For longer drafts turn it off before typing. Enter still sends immediately. Memory deletion requires manual submission. Hey Liza commands already submit directly. No external messaging accounts are connected.
+
+| Command | Action |
+|---|---|
+| study mode | Launch Notepad and Calculator |
+| coding mode | Launch Notepad and open GitHub |
+| open downloads, open documents, open desktop, open pictures | Open standard user folders (redirected folders may differ) |
+| open paint, open task manager, open snipping tool | Launch Windows utilities |
+| volume up, volume down, mute | Send volume keys (mute toggles) |
+| play pause, next track, previous track | Control the active media player |
+
 # LIZA 3 | Female voice edition
 
 [Download ZIP](https://github.com/Fo-Bhuvan/L-I-S-A/archive/refs/heads/main.zip), extract, close v2 and open **LIZA3.pyw**. Your existing notes, memory and Ollama setup carry over.
