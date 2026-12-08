@@ -1,3 +1,15 @@
+# LIZA 3 | Female voice edition
+
+[Download ZIP](https://github.com/Fo-Bhuvan/L-I-S-A/archive/refs/heads/main.zip), extract, close v2 and open **LIZA3.pyw**. Your existing notes, memory and Ollama setup carry over.
+
+Click **Preview female voice**. Select Hindi first for a Hindi sample. Speak replies starts enabled. Turn it off for privacy. Microphone activation remains optional.
+
+LIZA requests a slightly brighter pitch and quicker delivery. Windows voices vary in how they handle pitch. English and Roman Hinglish prefer an Indian English female desktop voice when available. Devanagari text needs a Hindi female desktop voice. If none matches, replies remain visible and silent. Try Windows Settings → Time & language → Speech → Add voices, then retry. Only voices visible to Windows System.Speech work here.
+
+Run `py test_liza3.py` for logic tests. Preview on Windows to check actual sound.
+
+## Earlier versions
+
 # LIZA 2 | Personal Windows assistant
 
 [Download ZIP](https://github.com/Fo-Bhuvan/L-I-S-A/archive/refs/heads/main.zip), extract it and double-click **LIZA2.pyw**. Alternatively run `py LIZA2.pyw` in that folder. Requires Python 3.10+ with Tk. No pip packages. LIZA.pyw still launches v1. Close v1 before testing voice.
