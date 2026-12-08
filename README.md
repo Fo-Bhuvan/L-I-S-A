@@ -1,3 +1,27 @@
+# LIZA 2 | Personal Windows assistant
+
+[Download ZIP](https://github.com/Fo-Bhuvan/L-I-S-A/archive/refs/heads/main.zip), extract it and double-click **LIZA2.pyw**. Alternatively run `py LIZA2.pyw` in that folder. Requires Python 3.10+ with Tk. No pip packages. LIZA.pyw still launches v1. Close v1 before testing voice.
+
+## First conversation
+
+1. Start Ollama for AI chat. If needed install [Ollama](https://ollama.com/download/windows) and run `ollama pull qwen2.5:1.5b`. Existing installations work. Set LIZA_MODEL to use another installed model.
+2. Select English, Hindi, Hinglish or Auto for AI responses. Try “remember I study computer science”, restart and ask “What do I study?”
+3. Click Enable Hey Liza. Wait for the ready message. Say “Hey Liza open calculator” or say “Hey Lisa”, wait for Listening and give a command within 15 seconds. Recognition depends on pronunciation and the default Windows desktop speech recognizer. This uses continuous local dictation and phrase matching while enabled. Anyone nearby may trigger commands. Turn the mic off when unused.
+4. If recognition fails, check the default microphone, Windows microphone access for desktop apps and installed English speech recognition. For Hindi use Hindi keyboard input and Win + H in the text box, review and press Enter. Windows dictation can send audio to Microsoft. Try “यूट्यूब खोलो”. The language selector only changes AI replies.
+5. Speak replies uses Windows System.Speech voices. Hindi needs a compatible Hindi desktop voice. Speech is limited to the first 600 characters and very long replies are skipped. Headphones can reduce accidental triggers.
+
+## Controls and privacy
+
+Type help for shortcuts. Search opens Google in your browser and sends the query there. Chat cannot read live results or run arbitrary commands. Language quality depends on the model.
+
+The local file LIZA-memory.sqlite3 in your user folder stores the last five AI exchanges and explicitly remembered facts in plain text. The latest 20 facts inform chat. Type memories to view the latest 100, forget memories to remove facts, or clear chat to remove conversation history. These are logical deletions. Notes remain separately in LIZA-notes.txt, shared with v1. Avoid secrets.
+
+Run `py test_liza2.py` for logic tests. Browser and model calls are simulated. Windows audio and GUI require device testing.
+
+---
+
+## Version 1 reference
+
 # LIZA — Windows desktop assistant
 
 LIZA is a Python desktop assistant in the `L-I-S-A` repository. It uses Tkinter for its chat interface, handles a fixed set of built-in commands, and can send other prompts to an optional local Ollama model.
