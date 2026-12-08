@@ -16,6 +16,8 @@ Open calculator / notepad / explorer / settings / GitHub / YouTube / Google
 Search React tutorials · time · date · note Buy milk · show notes
 Remember I prefer Hinglish · memories · forget memories · clear chat
 Try “YouTube kholo”, “समय बताओ” or “सर्च पायथन”.
+Try study mode, coding mode, open downloads, open documents, open paint, open task manager, volume up/down, mute, play pause, next track or previous track.
+Auto-send submits to LIZA after 4 seconds without edits. Esc pauses it. Type and press Enter for deletion.
 Other questions use local Ollama. Search opens results in your browser."""
 
 def connect():
@@ -26,10 +28,39 @@ def connect():
 def recent(db,kind,n):
     return [x[0] for x in db.execute('SELECT body FROM log WHERE kind=? ORDER BY rowid DESC LIMIT ?', (kind,n))][::-1]
 
+def desktop(k):
+    root=Path(os.environ.get('SystemRoot',r'C:\Windows'))
+    folders={'open downloads':'Downloads','open documents':'Documents','open desktop':'Desktop','open pictures':'Pictures'}
+    programs={'open paint':'mspaint.exe','open task manager':'Taskmgr.exe','open snipping tool':'SnippingTool.exe'}
+    keys={'volume up':175,'volume down':174,'mute':173,'toggle mute':173,'play pause':179,'pause music':179,'next track':176,'previous track':177}
+    if k in folders:
+        os.startfile(str(home/folders[k]))
+        return 'Opening '+folders[k]
+    if k in programs:
+        subprocess.Popen([str(root/'System32'/programs[k])])
+        return 'Launching '+k[5:]
+    if k in keys:
+        import ctypes
+        key=ctypes.windll.user32.keybd_event
+        for flag in (1,3): key(keys[k],0,flag,0)
+        return 'Media key sent: '+k
+    if k in ('study mode','coding mode'):
+        subprocess.Popen([str(root/'System32'/'notepad.exe')])
+        if k=='study mode':
+            subprocess.Popen([str(root/'System32'/'calc.exe')])
+            return 'Opening Notepad and Calculator.'
+        return 'Launching Notepad. '+browse('https://github.com')
+    return None
+
+def manual_only(s):
+    return bool(re.search(r'(clear\s+chat|forget\s+memories)',s,re.I))
+
 def run(s,language='Auto',spoken=False):
     s=re.sub(r'^(?:hey\s+)?(?:liza|lisa|लीजा)[, ]+','',s.strip(),flags=re.I).strip().rstrip('?!।.')
     k=s.casefold()
     notes=home/'LIZA-notes.txt'
+    result=desktop(k)
+    if result is not None: return result
     if k=='help': return HELP
     if k in ('time','what time is it','समय बताओ','time batao','कितने बजे हैं'): return datetime.datetime.now().strftime('%I:%M %p')
     if k in ('date','what is the date','तारीख बताओ','date batao'): return datetime.date.today().strftime('%A, %d %B %Y')
@@ -168,7 +199,7 @@ class App:
         self.until=0
         bg='#090f20'
         cyan='#69f4de'
-        r.title('LIZA  /  3.0')
+        r.title('LIZA  /  3.1')
         r.geometry('780x700')
         r.minsize(540,520)
         r.configure(bg=bg,padx=20,pady=14)
@@ -189,14 +220,22 @@ class App:
         bottom=tk.Frame(r,bg=bg)
         bottom.pack(side='bottom',fill='x',pady=8)
         tk.Button(bottom,text='Send',bg=cyan,width=10,command=self.send).pack(side='right')
-        self.entry=tk.Entry(bottom,font=('Segoe UI',14))
+        self.auto=tk.BooleanVar(value=True)
+        self.deadline=None
+        self.draft=tk.StringVar()
+        self.hint=tk.StringVar()
+        tk.Checkbutton(r,text='Auto-send to LIZA after 4 seconds • Esc to pause',variable=self.auto,command=self.edit,bg=bg,fg=cyan,selectcolor=bg).pack(side='bottom')
+        tk.Label(r,textvariable=self.hint,bg=bg,fg=cyan).pack(side='bottom')
+        self.draft.trace_add('write',self.edit)
+        r.bind('<Escape>',self.pause)
+        self.entry=tk.Entry(bottom,textvariable=self.draft,font=('Segoe UI',14))
         self.entry.pack(fill='x',ipady=4)
         self.entry.bind('<Return>',lambda e:self.send())
         self.entry.focus_set()
         self.log=ScrolledText(r,bg='#121d34',fg='#eef6ff',font=('Segoe UI',12),wrap='word',relief='flat',padx=18,pady=14)
         self.log.pack(fill='both',expand=True)
         self.log.tag_config('name',foreground=cyan)
-        self.write('LIZA','Welcome back, Bhuvan. For Hindi dictation, click below and press Win + H.\n\n'+HELP)
+        self.write('LIZA','Welcome back, Bhuvan. For Hindi dictation, click below and press Win + H. Pause for 4 seconds to send.\n\n'+HELP)
         r.protocol('WM_DELETE_WINDOW',self.close)
         self.poll()
 
@@ -249,6 +288,32 @@ class App:
         if self.p: self.p.terminate()
         self.r.destroy()
 
+    def pause(self,event=None):
+        self.auto.set(False)
+        self.edit()
+
+    def edit(self,*args):
+        self.deadline=None
+        self.hint.set('')
+        if self.auto.get() and self.draft.get().strip():
+            if manual_only(self.draft.get()):
+                self.hint.set('Press Enter to confirm this command.')
+            else:
+                self.deadline=time.monotonic()+4
+
+    def tick(self):
+        if self.deadline is None: return
+        if self.busy:
+            self.deadline=time.monotonic()+4
+            self.hint.set('Waiting for current reply…')
+            return
+        left=self.deadline-time.monotonic()
+        if left>0:
+            self.hint.set('Sending to LIZA in '+str(int(left)+1)+' s • Esc cancels')
+        else:
+            self.deadline=None
+            self.send()
+
     def send(self,cmd=None):
         s=(cmd or self.entry.get()).strip()
         if self.busy or not s: return
@@ -260,6 +325,7 @@ class App:
         threading.Thread(target=worker,args=(s,self.lang.get(),cmd is not None,self.audio.get()),daemon=True).start()
 
     def poll(self):
+        self.tick()
         if self.until and time.monotonic()>self.until:
             self.until=0
             self.status.set('Waiting for Hey Liza')
