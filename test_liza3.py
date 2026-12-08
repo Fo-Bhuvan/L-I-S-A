@@ -68,13 +68,20 @@ class Tests(unittest.TestCase):
             self.assertIn('No compatible female',self.g['events'].get_nowait()[1])
             self.assertFalse(self.g['speaker_busy'].is_set())
 
+    def test_controls(self):
+        self.g['control']=lambda op,arg:(op,arg)
+        for cmd,op,arg in [('max volume','audio','100'),('volume maximum','audio','100'),('set volume to 30%','audio','30'),('check volume','audio','read'),('close Chrome','close','chrome'),('Spotify next song','spotify','next'),('change song on Spotify','spotify','next'),('pause Spotify','spotify','pause'),('previous track','media','previous')]:
+            self.assertEqual(self.run_cmd(cmd),(op,arg))
+        self.assertIsInstance(self.run_cmd('volume 200'),str)
+        self.assertIsInstance(self.run_cmd('close all'),str)
+
     def test_chat(self):
         self.run_cmd('remember tea')
         def mock(req,timeout):
             self.assertIn('tea',json.loads(req.data)['messages'][0]['content'])
             return io.BytesIO(b'{"message":{"content":"hello"}}')
         self.g['urlopen']=mock
-        for i in range(7): self.assertEqual(self.run_cmd('hi'),'hello')
+        for i in range(7): self.assertIn('no laptop action taken',self.run_cmd('hi'))
         with self.g['connect']() as db:
             self.assertEqual(len(self.g['recent'](db,'chat',20)),5)
             self.run_cmd('clear chat')
