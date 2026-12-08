@@ -36,6 +36,30 @@ class Tests(unittest.TestCase):
             self.run_cmd('open arbitrary.exe')
             self.assertEqual(b.call_count,2)
 
+    def test_auto(self):
+        from unittest.mock import Mock
+        a=Mock(busy=False)
+        a.auto.get.return_value=True
+        a.draft.get.return_value='open downloads'
+        app=self.g['App']
+        app.edit(a)
+        app.tick(a)
+        a.send.assert_not_called()
+        a.deadline=1
+        app.tick(a)
+        app.tick(a)
+        a.send.assert_called_once()
+        a.draft.get.return_value='Liza clear chat.'
+        app.edit(a)
+        self.assertIsNone(a.deadline)
+
+    def test_routine(self):
+        with patch('subprocess.Popen') as p:
+            self.run_cmd('study mode')
+            self.assertEqual(p.call_count,2)
+            self.run_cmd('open paint')
+            self.assertEqual(p.call_count,3)
+
     def test_voice(self):
         from types import SimpleNamespace
         with patch('subprocess.run',return_value=SimpleNamespace(returncode=2)) as p:
