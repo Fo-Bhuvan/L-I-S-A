@@ -1,0 +1,270 @@
+"""LIZA 2 | Windows desktop companion."""
+import base64, datetime, json, os, queue, re, sqlite3, subprocess, threading, time, webbrowser
+from pathlib import Path
+from urllib.request import Request, urlopen
+from urllib.parse import quote_plus
+import tkinter as tk
+from tkinter.scrolledtext import ScrolledText
+
+home = Path.home()
+events = queue.Queue()
+mute_until = 0
+speaker_busy = threading.Event()
+HELP = """Say “Hey Liza”, pause for Listening, then speak within 15 seconds. Or say “Hey Liza open calculator”.
+
+Open calculator / notepad / explorer / settings / GitHub / YouTube / Google
+Search React tutorials · time · date · note Buy milk · show notes
+Remember I prefer Hinglish · memories · forget memories · clear chat
+Try “YouTube kholo”, “समय बताओ” or “सर्च पायथन”.
+Other questions use local Ollama. Search opens results in your browser."""
+
+def connect():
+    db = sqlite3.connect(home / 'LIZA-memory.sqlite3')
+    db.execute('CREATE TABLE IF NOT EXISTS log(kind TEXT, body TEXT)')
+    return db
+
+def recent(db,kind,n):
+    return [x[0] for x in db.execute('SELECT body FROM log WHERE kind=? ORDER BY rowid DESC LIMIT ?', (kind,n))][::-1]
+
+def run(s,language='Auto',spoken=False):
+    s=re.sub(r'^(?:hey\s+)?(?:liza|lisa|लीजा)[, ]+','',s.strip(),flags=re.I).strip().rstrip('?!।.')
+    k=s.casefold()
+    notes=home/'LIZA-notes.txt'
+    if k=='help': return HELP
+    if k in ('time','what time is it','समय बताओ','time batao','कितने बजे हैं'): return datetime.datetime.now().strftime('%I:%M %p')
+    if k in ('date','what is the date','तारीख बताओ','date batao'): return datetime.date.today().strftime('%A, %d %B %Y')
+    if k.startswith('note '):
+        with notes.open('a',encoding='utf8') as f: print(s[5:],file=f)
+        return 'Note saved.'
+    if k=='show notes': return notes.read_text(encoding='utf8')[-4000:] if notes.exists() else 'No notes yet.'
+    m=re.fullmatch(r'(?:open |खोलो )(.+)|(.+?) (?:kholo|खोलो)',k)
+    if m:
+        name=m[1] or m[2]
+        name={'यूट्यूब':'youtube','गूगल':'google','कैलकुलेटर':'calculator','नोटपैड':'notepad','you tube':'youtube'}.get(name,name)
+        if name in ('github','google','youtube'):
+            return browse('https://'+name+'.com')
+        if name=='settings':
+            os.startfile('ms-settings:')
+            return 'Opening Settings.'
+        apps={'calculator':'System32/calc.exe','notepad':'System32/notepad.exe','explorer':'explorer.exe'}
+        if name in apps:
+            subprocess.Popen([str(Path(os.environ['SystemRoot'])/apps[name])])
+            return 'Opening '+name
+        return 'Unknown shortcut. Type help for supported apps.'
+    m=re.match(r'(?:search |google |सर्च )(.+)',s,re.I)
+    if m: return browse('https://www.google.com/search?q='+quote_plus(m[1]))
+    with connect() as db:
+        if k in ('clear chat','forget memories'):
+            if spoken: return 'Type that command to confirm deletion.'
+            db.execute('DELETE FROM log WHERE kind=?',('chat' if k=='clear chat' else 'fact',))
+            return 'Chat cleared.' if k=='clear chat' else 'Saved facts cleared.'
+        if k in ('memories','show memories'):
+            return '\n'.join(recent(db,'fact',100)) or 'No saved facts.'
+        m=re.match(r'(?:remember |yaad rakho |याद रखो )(.+)',s,re.I)
+        if m:
+            db.execute('INSERT INTO log VALUES (?,?)',('fact',m[1]))
+            return 'Remembered. Type memories to review.'
+        rule='Match the user language' if language=='Auto' else 'Reply in '+language
+        system='You are LIZA, Bhuvan’s helpful desktop companion. '+rule+'. Be conversational and concise. Chat cannot execute actions or read live web pages. Never claim you performed an action. Saved preferences: '+json.dumps(recent(db,'fact',20),ensure_ascii=False)
+        messages=[dict(role='system',content=system)]
+        for pair in recent(db,'chat',5):
+            for role,body in zip(('user','assistant'),json.loads(pair)):
+                messages.append(dict(role=role,content=body))
+        messages.append(dict(role='user',content=s))
+        data=dict(model=os.getenv('LIZA_MODEL','qwen2.5:1.5b'),messages=messages,stream=False)
+        try:
+            with urlopen(Request('http://127.0.0.1:11434/api/chat',json.dumps(data).encode(),{'Content-Type':'application/json'}),timeout=150) as f:
+                answer=json.load(f)['message']['content']
+        except Exception as e: return 'Check Ollama and the installed model. '+str(e)
+        db.execute('INSERT INTO log VALUES (?,?)',('chat',json.dumps([s,answer])))
+        db.execute("DELETE FROM log WHERE kind='chat' AND rowid NOT IN (SELECT rowid FROM log WHERE kind='chat' ORDER BY rowid DESC LIMIT 5)")
+        return answer
+
+def browse(url):
+    return 'Opening browser.' if webbrowser.open(url) else 'Browser unavailable.'
+
+LISTEN=r"""
+$ErrorActionPreference='Stop'
+Add-Type -AssemblyName System.Speech
+$r=New-Object System.Speech.Recognition.SpeechRecognitionEngine
+$r.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar))
+$r.SetInputToDefaultAudioDevice()
+[Console]::WriteLine('READY')
+while($true){
+ $a=$r.Recognize([TimeSpan]::FromSeconds(4))
+ if($a -and $a.Confidence -ge 0.45){
+  [Console]::WriteLine([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($a.Text)))
+ }
+}
+"""
+SAY=r"""
+$ErrorActionPreference='Stop'
+Add-Type -AssemblyName System.Speech
+$v=New-Object System.Speech.Synthesis.SpeechSynthesizer
+$t=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd()))
+if($t -match '[\u0900-\u097f]'){
+ $h=$v.GetInstalledVoices() | Where-Object {$_.Enabled -and $_.VoiceInfo.Culture.Name -like 'hi-*'} | Select-Object -First 1
+ if(!$h){exit 2}
+ $v.SelectVoice($h.VoiceInfo.Name)
+}
+$v.Speak($t)
+"""
+def ps(script):
+    return ['powershell.exe','-NoProfile','-NonInteractive','-Command',script]
+
+def speak(t):
+    global mute_until
+    speaker_busy.set()
+    try:
+        p=subprocess.run(ps(SAY),input=base64.b64encode(t[:600].encode()),creationflags=0x08000000,timeout=100)
+        if p.returncode: events.put(('status','Voice unavailable for this language. Read the reply above.'))
+    except Exception as e: events.put(('status',str(e)))
+    finally:
+        mute_until=time.monotonic()+1
+        speaker_busy.clear()
+
+def wake(t,until,now):
+    m=re.match(r'^(?:hey|hi|हे),?\s+(?:liza|lisa|leesa|लीजा|लिज़ा)\b[ ,.!?]*(.*)',t,re.I)
+    if m:
+        return (m[1],0) if m[1] else ('',now+15)
+    return (t,0) if now<until else ('',0)
+
+def listen(p):
+    until=0
+    try:
+        for line in p.stdout:
+            line=line.strip()
+            if line==b'READY':
+                events.put(('mic',p,'Waiting for Hey Liza'))
+                continue
+            if speaker_busy.is_set() or time.monotonic()<mute_until: continue
+            t=base64.b64decode(line).decode()
+            cmd,until=wake(t,until,time.monotonic())
+            if cmd: events.put(('voice',p,cmd))
+            elif until: events.put(('armed',p,until))
+    finally:
+        if p.poll() is None: p.terminate()
+        events.put(('ended',p))
+
+def worker(s,lang,spoken,audio):
+    try: answer=run(s,lang,spoken)
+    except Exception as e: answer=str(e)
+    events.put(('answer',answer))
+    if audio and len(answer)<2000: speak(answer)
+    events.put(('done',))
+
+class App:
+    def __init__(self,r):
+        self.r=r
+        self.p=None
+        self.busy=False
+        self.until=0
+        bg='#090f20'
+        cyan='#69f4de'
+        r.title('LIZA  /  2.0')
+        r.geometry('780x700')
+        r.minsize(540,520)
+        r.configure(bg=bg,padx=20,pady=14)
+        self.orb=tk.Canvas(r,height=112,bg=bg,highlightthickness=0)
+        self.orb.pack(fill='x')
+        self.animate()
+        self.status=tk.StringVar(value='Ready  /  Microphone off')
+        tk.Label(r,textvariable=self.status,bg=bg,fg=cyan,wraplength=480).pack()
+        bar=tk.Frame(r,bg=bg)
+        bar.pack(pady=10)
+        self.mic=tk.Button(bar,text='Enable Hey Liza',command=self.toggle)
+        self.mic.pack(side='left')
+        self.audio=tk.BooleanVar()
+        tk.Checkbutton(bar,text='Speak replies',variable=self.audio,bg=bg,fg='white',selectcolor=bg).pack(side='left')
+        self.lang=tk.StringVar(value='Auto')
+        tk.OptionMenu(bar,self.lang,'Auto','English','Hindi','Hinglish').pack(side='left')
+        bottom=tk.Frame(r,bg=bg)
+        bottom.pack(side='bottom',fill='x',pady=8)
+        tk.Button(bottom,text='Send',bg=cyan,width=10,command=self.send).pack(side='right')
+        self.entry=tk.Entry(bottom,font=('Segoe UI',14))
+        self.entry.pack(fill='x',ipady=4)
+        self.entry.bind('<Return>',lambda e:self.send())
+        self.entry.focus_set()
+        self.log=ScrolledText(r,bg='#121d34',fg='#eef6ff',font=('Segoe UI',12),wrap='word',relief='flat',padx=18,pady=14)
+        self.log.pack(fill='both',expand=True)
+        self.log.tag_config('name',foreground=cyan)
+        self.write('LIZA','Welcome back, Bhuvan. For Hindi dictation, click below and press Win + H.\n\n'+HELP)
+        r.protocol('WM_DELETE_WINDOW',self.close)
+        self.poll()
+
+    def animate(self):
+        c=self.orb
+        c.delete('all')
+        x=c.winfo_width()/2
+        for radius,color in [(51,'#345687'),(44,'#69f4de'),(38,'#678aff')]:
+            for a in range(0,360,90):
+                c.create_arc(x-radius,56-radius,x+radius,56+radius,start=a+time.monotonic()*(radius-45)*4,extent=72,style='arc',outline=color,width=2)
+        c.create_text(x,56,text='L I Z A',fill='white',font=('Segoe UI',11,'bold'))
+        self.r.after(90,self.animate)
+
+    def write(self,name,t):
+        self.log.config(state='normal')
+        if t=='Chat cleared.': self.log.delete('1.0','end')
+        self.log.insert('end',name+'\n','name')
+        self.log.insert('end',t+'\n\n')
+        self.log.config(state='disabled')
+        self.log.see('end')
+
+    def toggle(self):
+        self.until=0
+        if self.p:
+            self.p.terminate()
+            self.p=None
+            self.mic.config(text='Enable Hey Liza')
+            self.status.set('Microphone off')
+            return
+        try:
+            self.p=subprocess.Popen(ps(LISTEN),stdout=subprocess.PIPE,creationflags=0x08000000)
+        except OSError as e:
+            self.status.set(str(e))
+            return
+        self.status.set('Starting Windows speech recognition…')
+        self.mic.config(text='Turn mic off')
+        threading.Thread(target=listen,args=(self.p,),daemon=True).start()
+
+    def close(self):
+        if self.p: self.p.terminate()
+        self.r.destroy()
+
+    def send(self,cmd=None):
+        s=(cmd or self.entry.get()).strip()
+        if self.busy or not s: return
+        if cmd is None: self.entry.delete(0,'end')
+        self.busy=True
+        self.until=0
+        self.write('YOU',s)
+        self.status.set('Working…')
+        threading.Thread(target=worker,args=(s,self.lang.get(),cmd is not None,self.audio.get()),daemon=True).start()
+
+    def poll(self):
+        if self.until and time.monotonic()>self.until:
+            self.until=0
+            self.status.set('Waiting for Hey Liza')
+        while not events.empty():
+            e=events.get()
+            if e[0]=='answer': self.write('LIZA',e[1])
+            elif e[0]=='status': self.write('SYSTEM',e[1])
+            elif e[0]=='done':
+                self.busy=False
+                self.status.set('Waiting for Hey Liza' if self.p else 'Ready / Microphone off')
+            elif e[1] is self.p:
+                if e[0]=='mic': self.status.set(e[2])
+                elif e[0]=='armed':
+                    self.until=e[2]
+                    self.status.set('Listening for your command / 15 seconds')
+                elif e[0]=='voice': self.send(e[2])
+                elif e[0]=='ended':
+                    self.p=None
+                    self.mic.config(text='Enable Hey Liza')
+                    self.status.set('Mic stopped. Check microphone permissions and Windows desktop speech recognizer. Win + H is available separately.')
+        self.r.after(80,self.poll)
+
+if __name__=='__main__':
+    root=tk.Tk()
+    App(root)
+    root.mainloop()
