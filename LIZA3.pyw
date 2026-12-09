@@ -423,6 +423,74 @@ def worker(s,lang,spoken,audio):
     if audio and len(answer)<2000 and not answer.startswith('Windows output:'): speak(answer.split('\nSources\n')[0].replace('Chat only (no laptop action taken) — ', 'Chat only. '))
     events.put(('done',))
 
+import secrets,socket,ipaddress
+from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+from tkinter import messagebox
+PHONE="""<!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><title>LIZA Remote</title>
+<style>body{background:black;color:white;max-width:470px;margin:7vh auto;padding:20px;font:17px system-ui}main{border:1px solid #999;border-radius:30px;padding:24px;box-shadow:inset 0 0 24px #fff2}button,input{border:1px solid #555;border-radius:24px;padding:14px;background:#181818;color:white;font:inherit;margin:5px 0}input{width:100%;box-sizing:border-box}p{white-space:pre-wrap;overflow-wrap:anywhere}button:active{background:#555}</style>
+<main><h1>L I Z A</h1>Windows remote<input id=pin type=password placeholder="Laptop pairing code" autocomplete=off><div id=keys></div>
+<form><input id=q placeholder="Ask AI or use keyboard dictation" required><button>Ask LIZA</button></form><p id=out>Enter the code and tap a control. Use trusted Wi-Fi only.</p></main>
+<script>const el=id=>document.getElementById(id);async function send(action){el('out').textContent='Working…';try{let r=await fetch('/command',{method:'POST',headers:{'X-Liza':el('pin').value.trim()},body:JSON.stringify({action,q:el('q').value})});el('out').textContent=await r.text()}catch(e){el('out').textContent='Reconnect from the laptop Android Remote button.'}}
+for(let k of KEYS){let b=document.createElement('button');b.textContent=k;b.onclick=()=>send(k);el('keys').append(b,' ')}
+document.querySelector('form').onsubmit=e=>{e.preventDefault();send('Ask')}</script>"""
+controls={'Test':'','Calculator':'open calculator','Notepad':'open notepad','Volume +':'volume up','Volume −':'volume down','Mute':'mute','Play / pause':'play pause'}
+def remote_action(a,q):
+    if a=='Test': return 'Connected to LIZA.'
+    if a in controls: return run(controls[a])
+    if a!='Ask' or not isinstance(q,str) or not q.strip() or len(q)>2000: return 'Unsupported request.'
+    data=dict(model=os.getenv('LIZA_MODEL','qwen2.5:1.5b'),stream=False,messages=[dict(role='system',content='Answer in the user language. You cannot perform actions.'),dict(role='user',content=q)])
+    with urlopen(Request('http://127.0.0.1:11434/api/chat',json.dumps(data).encode(),{'Content-Type':'application/json'}),timeout=90) as f:
+        return json.load(f)['message']['content']
+class Remote(BaseHTTPRequestHandler):
+    def log_message(self,*args): pass
+    def reply(self,t,status=200,kind='text/plain'):
+        self.send_response(status)
+        self.send_header('Content-Type',kind+'; charset=utf-8')
+        self.send_header('Cache-Control','no-store')
+        self.send_header('X-Frame-Options','DENY')
+        self.send_header('X-Content-Type-Options','nosniff')
+        self.end_headers()
+        self.wfile.write(t.encode())
+    def do_GET(self):
+        if self.path!='/': return self.reply('Missing',404)
+        self.reply(PHONE.replace('KEYS',json.dumps(list(controls))),200,'text/html')
+    def do_POST(self):
+        host='%s:%s'%self.server.server_address
+        if self.path!='/command' or self.headers.get('Host')!=host or self.headers.get('Origin')!='http://'+host or not secrets.compare_digest(self.headers.get('X-Liza','').encode(),self.server.key.encode()) or time.monotonic()>self.server.expiry:
+            return self.reply('Invalid or expired code. Restart Android Remote.',403)
+        try:
+            n=int(self.headers.get('Content-Length','0'))
+            if not 0<n<=8192: raise ValueError()
+            self.connection.settimeout(10)
+            d=json.loads(self.rfile.read(n))
+            result=remote_action(d['action'],d.get('q',''))
+        except Exception: return self.reply('Request failed. For AI questions check Ollama on the laptop.',400)
+        self.reply(result)
+def phone_toggle(app):
+    if getattr(app,'server',None):
+        app.server.key='revoked'
+        app.server.expiry=0
+        app.server.shutdown()
+        app.server.server_close()
+        app.server=None
+        app.phone.config(text='Android Remote')
+        return
+    try:
+        with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
+            sock.connect(('192.0.2.1',80))
+            ip=sock.getsockname()[0]
+        if not any(ipaddress.ip_address(ip) in ipaddress.ip_network(n) for n in ['10.0.0.0/8','172.16.0.0/12','192.168.0.0/16']): raise OSError('Connect to private Wi-Fi first.')
+        if not messagebox.askokcancel('Android Remote','Use only trusted private Wi-Fi. Local HTTP is unencrypted. Anyone with the code can use the listed controls for 30 minutes. Continue?'): return
+        srv=ThreadingHTTPServer((ip,0),Remote)
+    except OSError as e: return messagebox.showerror('Android Remote',str(e))
+    srv.key=secrets.token_hex(6)
+    srv.expiry=time.monotonic()+1800
+    app.server=srv
+    threading.Thread(target=srv.serve_forever,args=(.1,),daemon=True).start()
+    app.phone.config(text='Stop Android')
+    app.r.after(1800000,lambda:phone_toggle(app) if app.server is srv else None)
+    messagebox.showinfo('Android Remote','Open in Chrome on the same Wi-Fi:\nhttp://%s:%s/\n\nCode: %s\nTap Test. Stop Android disconnects the remote.'%(ip,srv.server_port,srv.key))
+
 class App:
     def __init__(self,r):
         self.r=r
@@ -431,9 +499,12 @@ class App:
         self.until=0
         bg='#000000'
         cyan='#eaeaf0'
-        r.title('LIZA  /  3.8.1 Black Glass')
+        r.title('LIZA  /  4.0 Black Glass')
         r.geometry('780x780')
-        r.minsize(540,680)
+        r.minsize(560,560)
+        if os.name=='nt': r.state('zoomed')
+        r.bind('<F11>',lambda e:r.attributes('-fullscreen',not bool(r.attributes('-fullscreen'))))
+        r.bind('<Control-h>',lambda e:self.panel.deiconify())
         r.configure(bg=bg,padx=20,pady=14)
         self.orb=tk.Canvas(r,height=224,bg=bg,highlightthickness=0)
         self.orb.pack(fill='x')
@@ -457,9 +528,18 @@ class App:
         menu=tk.OptionMenu(bar,self.lang,'Auto','English','Hindi','Hinglish')
         menu.configure(bg='#1b1b20',fg='white',highlightthickness=0,relief='flat')
         menu.pack(side='left')
-        bottom=tk.Frame(r,bg='#141416',highlightbackground='#505056',highlightthickness=1,padx=10,pady=9)
-        bottom.pack(side='bottom',fill='x',pady=8)
-        tk.Button(bottom,text='Send',fg=bg,bg=cyan,width=10,command=self.send).pack(side='right')
+        self.phone=tk.Button(r,text='Android Remote',command=lambda:phone_toggle(self))
+        self.phone.pack()
+        shell=tk.Canvas(r,height=68,bg=bg,highlightthickness=0)
+        shell.pack(side='bottom',fill='x')
+        bottom=tk.Frame(shell,bg='#141416')
+        bottom.place(x=24,y=10,relwidth=1,width=-48,height=48)
+        def rim(e):
+            w=e.width-2
+            shell.delete('rim')
+            shell.create_polygon(34,2,w-34,2,w,2,w,34,w,66,w-34,66,34,66,2,66,2,34,2,2,34,2,smooth=True,splinesteps=32,fill='#141416',outline='#aeaeae',tags='rim')
+        shell.bind('<Configure>',rim)
+        tk.Button(bottom,text='Send  →',fg='white',bg='#141416',width=9,command=self.send).pack(side='right',anchor='se')
         self.auto=tk.BooleanVar(value=True)
         self.deadline=None
         self.draft=tk.StringVar()
@@ -521,7 +601,7 @@ class App:
         if getattr(self,'center',None)!=x:
             self.center=x
             c.delete('all')
-            half=min(460,max(32,x-6))
+            half=max(32,x-6)
             # Silver rim and inward reflection, drawn only on resize.
             for j in range(20):
                 a,b=x-half+j,x+half-j
@@ -533,8 +613,9 @@ class App:
                 for j in range(19,0,-1):
                     v=int(9+130*(.82**(j-1)))
                     c.create_line(x+side*half*.92,194,x+side*half*.60,164,x+side*half*.43,30,smooth=True,splinesteps=60,width=j,fill='#%02x%02x%02x'%(v,v,v))
+            c.create_rectangle(x-82,26,x+82,76,outline="#bcbcbc",width=1)
             c.create_text(x,51,text='L I Z A',fill='#ffffff',font=('Georgia',19,'bold'))
-            c.create_text(x,180,text='V O I C E    /    3.8.1',fill='#bdbdc7',font=('Segoe UI',9))
+            c.create_text(2*x-34,190,anchor="e",text='V O I C E    /    4.0',fill='#bdbdc7',font=('Segoe UI',9))
             self.bars=[]
             for i in range(-24,25):
                 color='#ff%02x%02x'%(225-4*abs(i),166-4*abs(i))
@@ -583,10 +664,14 @@ class App:
         threading.Thread(target=listen,args=(self.p,),daemon=True).start()
 
     def close(self):
+        if getattr(self,"server",None): phone_toggle(self)
         if self.p: self.p.terminate()
         self.r.destroy()
 
     def pause(self,event=None):
+        if self.r.attributes("-fullscreen"):
+            self.r.attributes("-fullscreen",False)
+            return
         self.auto.set(False)
         self.edit()
 
