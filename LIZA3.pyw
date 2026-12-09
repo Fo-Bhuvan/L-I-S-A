@@ -214,6 +214,15 @@ def power(k):
 def run(s,language='Auto',spoken=False):
     s=re.sub(r'^(?:hey\s+)?(?:liza|lisa|लीजा)[, ]+','',s.strip(),flags=re.I).strip().rstrip('?!।.')
     k=s.casefold()
+    if re.fullmatch(r'(?:hey|hi)[, ]+(?:lisa|liza|leesa)',k):
+        return 'Hi Bhuvan. What can I help with?'
+    # Normalize only app requests. Keep confirmations and note contents intact.
+    request=re.sub(r'^(?:hey|hi)[, ]+(?:lisa|liza|leesa)[, ]+', '', k)
+    request=re.sub(r'^(?:(?:can|could|would) you |please[, ]+|kindly )+', '', request)
+    request=re.sub(r'[, ]+please$', '', request)
+    request=re.sub(r'^(?:open|launch|start)\s+(?:the\s+)?','open ',request)
+    if request.startswith('open ') or request.endswith((' kholo',' खोलो')):
+        k=request
     notes=home/'LIZA-notes.txt'
     result=power(k)
     if result is not None: return result
@@ -386,7 +395,7 @@ class App:
         self.until=0
         bg='#111010'
         cyan='#ffbf80'
-        r.title('LIZA  /  3.6 Live')
+        r.title('LIZA  /  3.6.1 Live')
         r.geometry('780x780')
         r.minsize(540,680)
         r.configure(bg=bg,padx=20,pady=14)
