@@ -19,7 +19,7 @@ Search React tutorials · time · date · note Buy milk · show notes
 Remember I prefer Hinglish · memories · forget memories · clear chat
 Try “YouTube kholo”, “समय बताओ” or “सर्च पायथन”.
 Try study mode, coding mode, open downloads, open documents, open paint, open task manager, volume up/down, mute, play pause, next track or previous track.
-Auto-send submits to LIZA after 4 seconds without edits. Esc pauses it. Type and press Enter for deletion.
+Auto-send submits to LIZA after 1.2 seconds without edits. Esc pauses it. Type and press Enter for deletion.
 Try max volume, set volume to 30%, check volume, close Notepad, Spotify next song, pause Spotify or resume Spotify. Max volume can be loud.
 Other questions use local Ollama. Search opens results in your browser."""
 
@@ -284,6 +284,7 @@ using System;
 using System.Speech.Recognition;
 public static class Meter {
  public static void Attach(SpeechRecognitionEngine r){
+ r.SpeechHypothesized += (sender,e)=>Console.WriteLine("PART "+Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(e.Result.Text)));
  r.AudioLevelUpdated += (sender,e)=>Console.WriteLine("LEVEL "+e.AudioLevel);
  }
 }
@@ -293,6 +294,7 @@ $r.SetInputToDefaultAudioDevice()
 [Console]::WriteLine('READY')
 while($true){
  $a=$r.Recognize([TimeSpan]::FromSeconds(4))
+ [Console]::WriteLine("END")
  if($a -and $a.Confidence -ge 0.45){
   [Console]::WriteLine([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($a.Text)))
  }
@@ -349,7 +351,18 @@ def listen(p):
             if line==b'READY':
                 events.put(('mic',p,'Waiting for Hey Liza'))
                 continue
-            if speaker_busy.is_set() or time.monotonic()<mute_until: continue
+            if speaker_busy.is_set() or time.monotonic()<mute_until:
+                if line==b'END': events.put(('partial',p,''))
+                continue
+            if line==b'END':
+                events.put(('partial',p,''))
+                continue
+            if line.startswith(b'PART '):
+                words=base64.b64decode(line[5:]).decode()
+                now=time.monotonic()
+                cmd,armed=wake(words,until,now)
+                events.put(('partial',p,words if cmd or armed else ''))
+                continue
             t=base64.b64decode(line).decode()
             cmd,until=wake(t,until,time.monotonic())
             if cmd: events.put(('voice',p,cmd))
@@ -373,9 +386,9 @@ class App:
         self.until=0
         bg='#111010'
         cyan='#ffbf80'
-        r.title('LIZA  /  3.5 Glass')
+        r.title('LIZA  /  3.6 Live')
         r.geometry('780x780')
-        r.minsize(540,650)
+        r.minsize(540,680)
         r.configure(bg=bg,padx=20,pady=14)
         self.orb=tk.Canvas(r,height=224,bg=bg,highlightthickness=0)
         self.orb.pack(fill='x')
@@ -385,6 +398,8 @@ class App:
         for key,value in [('background','#39312d'),('foreground','#fff4e9'),('relief','flat'),('padX',12),('padY',6)]:
             r.option_add('*Button.'+key,value)
         self.animate()
+        self.live=tk.StringVar()
+        tk.Label(r,textvariable=self.live,bg=bg,fg='#fff1df',font=('Segoe UI',14),height=1).pack(fill='x')
         self.status=tk.StringVar(value='Ready  /  Microphone off')
         tk.Label(r,textvariable=self.status,bg=bg,fg=cyan,wraplength=480).pack()
         bar=tk.Frame(r,bg=bg)
@@ -405,7 +420,7 @@ class App:
         self.deadline=None
         self.draft=tk.StringVar()
         self.hint=tk.StringVar()
-        tk.Checkbutton(r,text='Auto-send to LIZA after 4 seconds • Esc to pause',variable=self.auto,command=self.edit,bg=bg,fg=cyan,selectcolor=bg).pack(side='bottom')
+        tk.Checkbutton(r,text='Auto-send to LIZA after 1.2 seconds • Esc to pause',variable=self.auto,command=self.edit,bg=bg,fg=cyan,selectcolor=bg).pack(side='bottom')
         tk.Label(r,textvariable=self.hint,bg=bg,fg=cyan).pack(side='bottom')
         self.draft.trace_add('write',self.edit)
         r.bind('<Escape>',self.pause)
@@ -417,7 +432,7 @@ class App:
         self.log.pack(fill='both',expand=True)
 
         self.log.tag_config('name',foreground=cyan)
-        self.write('LIZA','Welcome back, Bhuvan. For Hindi dictation, click below and press Win + H. Pause for 4 seconds to send.\n\n'+HELP)
+        self.write('LIZA','Enable Hey Liza for live captions. Say Hey Liza followed by your command. Only final speech is submitted. For Hindi dictation, click below and press Win + H. Pause for 1.2 seconds to send.\n\n'+HELP)
         r.protocol('WM_DELETE_WINDOW',self.close)
         self.poll()
 
@@ -439,7 +454,7 @@ class App:
             c.delete('all')
             c.create_image(x,112,image=self.glass)
             c.create_text(x,51,text='L I Z A',fill='#fff5e9',font=('Segoe UI',17,'bold'))
-            c.create_text(x,180,text='V O I C E    /    3.5',fill='#f4d9bf',font=('Segoe UI',9))
+            c.create_text(x,180,text='V O I C E    /    3.6',fill='#f4d9bf',font=('Segoe UI',9))
             self.bars=[]
             for i in range(-24,25):
                 color='#ff%02x%02x'%(225-4*abs(i),166-4*abs(i))
@@ -465,6 +480,7 @@ class App:
         self.log.see('end')
 
     def toggle(self):
+        self.live.set("")
         self.until=0
         if self.p:
             self.p.terminate()
@@ -496,17 +512,17 @@ class App:
             if manual_only(self.draft.get()):
                 self.hint.set('Press Enter to confirm this command.')
             else:
-                self.deadline=time.monotonic()+4
+                self.deadline=time.monotonic()+1.2
 
     def tick(self):
         if self.deadline is None: return
         if self.busy:
-            self.deadline=time.monotonic()+4
+            self.deadline=time.monotonic()+1.2
             self.hint.set('Waiting for current reply…')
             return
         left=self.deadline-time.monotonic()
         if left>0:
-            self.hint.set('Sending to LIZA in '+str(int(left)+1)+' s • Esc cancels')
+            self.hint.set('Sending to LIZA in '+format(left,'.1f')+' s • Esc cancels')
         else:
             self.deadline=None
             self.send()
@@ -534,12 +550,14 @@ class App:
                 self.busy=False
                 self.status.set('Waiting for Hey Liza' if self.p else 'Ready / Microphone off')
             elif e[1] is self.p:
-                if e[0]=='mic': self.status.set(e[2])
+                if e[0]=='partial': self.live.set(e[2][-48:])
+                elif e[0]=='mic': self.status.set(e[2])
                 elif e[0]=='armed':
                     self.until=e[2]
                     self.status.set('Listening for your command / 15 seconds')
                 elif e[0]=='voice': self.send(e[2])
                 elif e[0]=='ended':
+                    self.live.set('')
                     self.p=None
                     self.mic.config(text='Enable Hey Liza')
                     self.status.set('Mic stopped. Check microphone permissions and Windows desktop speech recognizer. Win + H is available separately.')
