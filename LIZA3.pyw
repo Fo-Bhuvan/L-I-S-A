@@ -211,6 +211,33 @@ def power(k):
     pending_power=(action,time.monotonic()+30)
     return 'Save your work. Within 30 seconds say Hey Liza confirm '+action+', or Hey Liza cancel.'
 
+import xml.etree.ElementTree as ET
+themes={'amber':'#ffbf80','mint':'#77efc7','purple':'#cf9aff','silver':'#eeeeee'}
+pref=home/'.liza-accent'
+brief=None
+def headlines(topic=''):
+    url='https://feeds.bbci.co.uk/news/world/rss.xml'
+    if topic:
+        url='https://news.google.com/rss/search?q='+quote_plus(topic+' when:1d')+'&hl=en-IN&gl=IN&ceid=IN:en'
+    with urlopen(Request(url,headers={'User-Agent':'LizaDesktop/3.7'}),timeout=8) as f:
+        items=ET.fromstring(f.read(2000000)).findall('./channel/item')
+    rows=[]
+    for item in items:
+        link=item.findtext('link','')
+        title=item.findtext('title','').strip()
+        if title and link.startswith('https://'):
+            rows.append((title,item.findtext('pubDate',''),link))
+        if len(rows)==4: break
+    if not rows: raise ValueError('No headlines')
+    return 'Headlines fetched '+datetime.datetime.now().strftime('%d %b %H:%M')+'\n'+'\n'.join(x[0] for x in rows)+'\nSources\n'+'\n'.join(' '.join(x[1:]) for x in rows)
+def refresh():
+    global brief
+    try: brief=(time.monotonic(),headlines())
+    except Exception: pass
+def briefing(topic):
+    if not topic and brief and time.monotonic()-brief[0]<1900: return brief[1]
+    try: return headlines(topic)
+    except Exception: return 'I could not verify fresh headlines. Check your connection or try another topic.'
 def run(s,language='Auto',spoken=False):
     s=re.sub(r'^(?:hey\s+)?(?:liza|lisa|लीजा)[, ]+','',s.strip(),flags=re.I).strip().rstrip('?!।.')
     k=s.casefold()
@@ -262,8 +289,17 @@ def run(s,language='Auto',spoken=False):
         if m:
             db.execute('INSERT INTO log VALUES (?,?)',('fact',m[1]))
             return 'Remembered. Type memories to review.'
+        if k in ('news','world news','latest news','today news','what happened today','aaj kya hua','aaj ki news','आज क्या हुआ','आज की खबर','daily briefing','what is happening in the world'):
+            return briefing('')
+        if k.startswith(('news about ','news on ','latest news about ')):
+            return briefing(re.sub(r'^(?:latest )?news (?:about|on) ','',k))
+        m=re.fullmatch(r'(?:(?:change |set )?(?:my |your )?(?:theme|ui|accent)(?: to)? )?(amber|mint|purple|silver)(?: theme| karo)?',k)
+        if m:
+            pref.write_text(m[1])
+            events.put(('theme',m[1]))
+            return 'Accent changed to '+m[1]+'.'
         rule='Match the user language' if language=='Auto' else 'Reply in '+language
-        system='You are LIZA, Bhuvan’s helpful desktop companion. '+rule+'. Be conversational and concise. Chat cannot execute actions or read live web pages. Never claim you performed an action. Saved preferences: '+json.dumps(recent(db,'fact',20),ensure_ascii=False)
+        system='You are LIZA, Bhuvan’s helpful desktop companion. '+rule+'. Answer the question directly. Use recent turns for follow-ups. Use natural Roman Hinglish when appropriate. Give a practical example for study questions. Admit uncertainty. For current events suggest the news about command. Never invent live facts or promise laptop actions. Chat cannot execute actions or read live web pages. Never claim you performed an action. Saved preferences: '+json.dumps(recent(db,'fact',20),ensure_ascii=False)
         messages=[dict(role='system',content=system)]
         for pair in recent(db,'chat',5):
             for role,body in zip(('user','assistant'),json.loads(pair)):
@@ -276,7 +312,7 @@ def run(s,language='Auto',spoken=False):
         except Exception as e: return 'Check Ollama and the installed model. '+str(e)
         db.execute('INSERT INTO log VALUES (?,?)',('chat',json.dumps([s,answer])))
         db.execute("DELETE FROM log WHERE kind='chat' AND rowid NOT IN (SELECT rowid FROM log WHERE kind='chat' ORDER BY rowid DESC LIMIT 5)")
-        return "Chat only (no laptop action taken) — "+answer
+        return answer
 
 def browse(url):
     return 'Opening browser.' if webbrowser.open(url) else 'Browser unavailable.'
@@ -384,7 +420,7 @@ def worker(s,lang,spoken,audio):
     try: answer=run(s,lang,spoken)
     except Exception as e: answer=str(e)
     events.put(('answer',answer))
-    if audio and len(answer)<2000 and not answer.startswith('Windows output:'): speak(answer.replace('Chat only (no laptop action taken) — ', 'Chat only. '))
+    if audio and len(answer)<2000 and not answer.startswith('Windows output:'): speak(answer.split('\nSources\n')[0].replace('Chat only (no laptop action taken) — ', 'Chat only. '))
     events.put(('done',))
 
 class App:
@@ -395,7 +431,7 @@ class App:
         self.until=0
         bg='#111010'
         cyan='#ffbf80'
-        r.title('LIZA  /  3.6.1 Live')
+        r.title('LIZA  /  3.7 Assistant')
         r.geometry('780x780')
         r.minsize(540,680)
         r.configure(bg=bg,padx=20,pady=14)
@@ -443,7 +479,23 @@ class App:
         self.log.tag_config('name',foreground=cyan)
         self.write('LIZA','Enable Hey Liza for live captions. Say Hey Liza followed by your command. Only final speech is submitted. For Hindi dictation, click below and press Win + H. Pause for 1.2 seconds to send.\n\n'+HELP)
         r.protocol('WM_DELETE_WINDOW',self.close)
+        try: self.accent=pref.read_text().strip()
+        except OSError: self.accent='amber'
+        self.tint(self.accent)
+        self.refresh_news()
         self.poll()
+
+    def refresh_news(self):
+        threading.Thread(target=refresh,daemon=True).start()
+        self.r.after(1800000,self.refresh_news)
+
+    def tint(self,name):
+        self.accent=name
+        color=themes.get(name,themes['amber'])
+        self.log.tag_config('name',foreground=color)
+        self.entry.configure(insertbackground=color)
+        self.mic.configure(fg=color)
+        for bar in self.bars: self.orb.itemconfigure(bar,fill=color)
 
     def preview(self):
         if self.busy: return
@@ -463,11 +515,12 @@ class App:
             c.delete('all')
             c.create_image(x,112,image=self.glass)
             c.create_text(x,51,text='L I Z A',fill='#fff5e9',font=('Segoe UI',17,'bold'))
-            c.create_text(x,180,text='V O I C E    /    3.6',fill='#f4d9bf',font=('Segoe UI',9))
+            c.create_text(x,180,text='V O I C E    /    3.7',fill='#f4d9bf',font=('Segoe UI',9))
             self.bars=[]
             for i in range(-24,25):
                 color='#ff%02x%02x'%(225-4*abs(i),166-4*abs(i))
                 self.bars.append(c.create_line(0,0,1,1,width=5,fill=color,capstyle='round'))
+            if hasattr(self,'accent'): self.tint(self.accent)
         stamp,v=level
         if not self.p or time.monotonic()-stamp>.18: v=0
         h=self.history
@@ -553,7 +606,8 @@ class App:
             self.status.set('Waiting for Hey Liza')
         while not events.empty():
             e=events.get()
-            if e[0]=='answer': self.write('LIZA',e[1])
+            if e[0]=='theme': self.tint(e[1])
+            elif e[0]=='answer': self.write('LIZA',e[1])
             elif e[0]=='status': self.write('SYSTEM',e[1])
             elif e[0]=='done':
                 self.busy=False
