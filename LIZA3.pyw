@@ -491,6 +491,83 @@ def phone_toggle(app):
     app.r.after(1800000,lambda:phone_toggle(app) if app.server is srv else None)
     messagebox.showinfo('Android Remote','Open in Chrome on the same Wi-Fi:\nhttp://%s:%s/\n\nCode: %s\nTap Test. Stop Android disconnects the remote.'%(ip,srv.server_port,srv.key))
 
+import hashlib
+trust=home/'.liza-phone-hash'
+PAGE="""<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>LIZA Voice</title>
+<style>body{background:black;color:white;font:17px system-ui;margin:6vh auto;max-width:470px;padding:20px}main{border:1px solid #999;border-radius:32px;padding:24px;box-shadow:inset 0 0 28px #fff2;text-align:center}button,input,select{background:#161616;color:white;border:1px solid #666;border-radius:25px;padding:14px;font:inherit;margin:5px;max-width:90%}#mic{background:white;color:black;padding:26px 36px}p{white-space:pre-wrap;overflow-wrap:anywhere}</style>
+<main><h1>L I Z A</h1><section id=pair><input id=code placeholder="One-time laptop code" autocomplete=off type=password><button onclick="call('pair',codeBox.value)">Remember this phone</button></section>
+<p id=out>Connecting…</p><button id=mic>🎙 Speak</button><br><select id=lang><option value=en-IN>English India</option><option value=hi-IN>Hindi</option></select>
+<form><input id=q placeholder="Command or question"><button>Send</button></form><div id=keys></div><small>Only listed controls run on your laptop. Other speech goes to AI. Your browser may process voice online.</small></main>
+<script>
+const e=id=>document.getElementById(id),out=e('out'),codeBox=e('code');
+async function call(action,q=''){out.textContent='Connecting…';try{let r=await fetch('/command',{method:'POST',headers:{'X-Liza':'voice','Content-Type':'application/json'},body:JSON.stringify({action,q})});out.textContent=await r.text();e('pair').hidden=r.status!==403;if(r.ok)codeBox.value=''}catch(err){out.textContent='Check Tailscale and open Voice Remote on the laptop.'}}
+for(let a of KEYS){let b=document.createElement('button');b.textContent=a;b.onclick=()=>call(a);e('keys').append(b)}
+document.querySelector('form').onsubmit=ev=>{ev.preventDefault();call('voice',e('q').value)};
+let rec;e('mic').onclick=()=>{let R=window.SpeechRecognition||window.webkitSpeechRecognition;if(!R||!isSecureContext){out.textContent='Use the keyboard microphone, then Send.';e('q').focus();return}
+rec=new R();rec.lang=e('lang').value;rec.interimResults=true;rec.onstart=()=>out.textContent='Listening…';rec.onerror=v=>out.textContent=v.error+' — try keyboard dictation and Send.';rec.onresult=v=>{let t=v.results[0][0].transcript;e('q').value=t;out.textContent=t;if(v.results[0].isFinal)call('voice',t)};rec.start()};call('Test')
+</script></html>"""
+def voice_action(t):
+    k=t.casefold().translate(str.maketrans('.,?!।','     '))
+    k=' '.join(k.split())
+    k=re.sub(r'^(?:hey )?(?:liza|lisa|लीजा|लीसा) ','',k)
+    k=re.sub(r'^(?:(?:can|could) you |please )+','',k)
+    k=re.sub(r' please$','',k)
+    aliases={'volume up':'Volume +','increase volume':'Volume +','volume badhao':'Volume +','आवाज बढ़ाओ':'Volume +','volume down':'Volume −','decrease volume':'Volume −','volume kam karo':'Volume −','mute':'Mute','mute volume':'Mute','play pause':'Play / pause','pause music':'Play / pause','play music':'Play / pause'}
+    for name,hindi in [('Calculator','कैलकुलेटर'),('Notepad','नोटपैड')]:
+        for phrase in ['open '+name.lower(),'open the '+name.lower(),name.lower()+' kholo',hindi+' खोलो','ओपन '+hindi]:
+            aliases[phrase]=name
+    if k in aliases: return remote_action(aliases[k],'')
+    if re.match(r'^(open|close|shutdown|restart|delete|sleep|launch|run|turn off|shut down|volume)\b',k):
+        return 'Unsupported phone control. No action taken.'
+    return 'AI answer (no laptop action) — '+remote_action('Ask',t)
+class Secure(Remote):
+    def do_GET(self):
+        if self.path!='/': return self.reply('Missing',404)
+        self.reply(PAGE.replace('KEYS',json.dumps(list(controls))),200,'text/html')
+    def do_POST(self):
+        from http.cookies import SimpleCookie
+        origin='https://'+self.headers.get('Host','')
+        if self.path!='/command' or not re.fullmatch(r'https://[a-zA-Z0-9.-]+[.]ts[.]net:8443',self.headers.get('Origin','')) or self.headers.get('X-Liza')!='voice':return self.reply('Denied',403)
+        try:
+            n=int(self.headers['Content-Length'])
+            if not 0<n<=8192:raise ValueError()
+            self.connection.settimeout(10)
+            d=json.loads(self.rfile.read(n));a=d['action'];q=d.get('q','')
+            if not isinstance(q,str) or len(q)>2000:raise ValueError()
+            with self.server.lock:
+                if a=='pair':
+                    if not self.server.key or time.monotonic()>self.server.expiry or not secrets.compare_digest(q.strip().encode(),self.server.key.encode()):return self.reply('Open Voice Remote on laptop for a fresh code.',403)
+                    token=secrets.token_urlsafe(32)
+                    trust.write_text(hashlib.sha256(token.encode()).hexdigest())
+                    self.server.key=None
+                    self.send_response(200)
+                    self.send_header('Set-Cookie','__Host-liza='+token+'; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000')
+                    self.send_header('Cache-Control','no-store')
+                    self.end_headers();self.wfile.write(b'Paired. Tap Speak.');return
+                c=SimpleCookie(self.headers.get('Cookie',''))
+                if '__Host-liza' not in c or not trust.exists() or time.time()-trust.stat().st_mtime>2592000 or not secrets.compare_digest(hashlib.sha256(c['__Host-liza'].value.encode()).hexdigest(),trust.read_text()):return self.reply('Pair this phone first.',403)
+            result=voice_action(q) if a=='voice' else remote_action(a,q)
+        except Exception:return self.reply('Request failed. Check laptop and Ollama.',400)
+        self.reply(result)
+def secure_start(app):
+    if getattr(app,'secure',None):return
+    srv=ThreadingHTTPServer(('127.0.0.1',48761),Secure)
+    srv.lock=threading.Lock();srv.key=None;srv.expiry=0
+    app.secure=srv
+    threading.Thread(target=srv.serve_forever,daemon=True).start()
+def secure_info(app):
+    try:secure_start(app)
+    except OSError as ex:return messagebox.showerror('Voice Remote',str(ex))
+    srv=app.secure
+    srv.key=secrets.token_hex(6);srv.expiry=time.monotonic()+300
+    win=tk.Toplevel(app.r);win.title('Voice Remote')
+    tk.Label(win,justify='left',padx=20,pady=18,text='Use your private Tailscale HTTPS address on port 8443.\nAlready paired? Open your saved shortcut.\nNew phone code (5 minutes): '+srv.key+'\nPairing replaces the previous phone for up to 30 days.\nKeep LIZA open. Only share the code with your own phone.').pack()
+    def forget():
+        with srv.lock:
+            trust.unlink(missing_ok=True);srv.key=None
+        srv.shutdown();srv.server_close();app.secure=None;win.destroy()
+    tk.Button(win,text='Forget phone and stop',command=forget).pack()
+
 class App:
     def __init__(self,r):
         self.r=r
@@ -499,7 +576,7 @@ class App:
         self.until=0
         bg='#000000'
         cyan='#eaeaf0'
-        r.title('LIZA  /  4.0 Black Glass')
+        r.title('LIZA  /  4.1 Black Glass')
         r.geometry('780x780')
         r.minsize(560,560)
         if os.name=='nt': r.state('zoomed')
@@ -529,7 +606,12 @@ class App:
         menu.configure(bg='#1b1b20',fg='white',highlightthickness=0,relief='flat')
         menu.pack(side='left')
         self.phone=tk.Button(r,text='Android Remote',command=lambda:phone_toggle(self))
+        self.phone.config(text='Legacy Android Remote (HTTP)')
+        tk.Button(r,text='Voice Remote',command=lambda:secure_info(self)).pack()
         self.phone.pack()
+        if trust.exists():
+            try: secure_start(self)
+            except OSError as ex: messagebox.showwarning('Voice Remote',str(ex))
         shell=tk.Canvas(r,height=68,bg=bg,highlightthickness=0)
         shell.pack(side='bottom',fill='x')
         bottom=tk.Frame(shell,bg='#141416')
@@ -615,7 +697,7 @@ class App:
                     c.create_line(x+side*half*.92,194,x+side*half*.60,164,x+side*half*.43,30,smooth=True,splinesteps=60,width=j,fill='#%02x%02x%02x'%(v,v,v))
             c.create_rectangle(x-82,26,x+82,76,outline="#bcbcbc",width=1)
             c.create_text(x,51,text='L I Z A',fill='#ffffff',font=('Georgia',19,'bold'))
-            c.create_text(2*x-34,190,anchor="e",text='V O I C E    /    4.0',fill='#bdbdc7',font=('Segoe UI',9))
+            c.create_text(2*x-34,190,anchor="e",text='V O I C E    /    4.1',fill='#bdbdc7',font=('Segoe UI',9))
             self.bars=[]
             for i in range(-24,25):
                 color='#ff%02x%02x'%(225-4*abs(i),166-4*abs(i))
@@ -664,6 +746,7 @@ class App:
         threading.Thread(target=listen,args=(self.p,),daemon=True).start()
 
     def close(self):
+        if getattr(self,"secure",None): self.secure.shutdown();self.secure.server_close()
         if getattr(self,"server",None): phone_toggle(self)
         if self.p: self.p.terminate()
         self.r.destroy()
