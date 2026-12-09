@@ -431,7 +431,7 @@ class App:
         self.until=0
         bg='#000000'
         cyan='#eaeaf0'
-        r.title('LIZA  /  3.8 Black Glass')
+        r.title('LIZA  /  3.8.1 Black Glass')
         r.geometry('780x780')
         r.minsize(540,680)
         r.configure(bg=bg,padx=20,pady=14)
@@ -522,16 +522,19 @@ class App:
             self.center=x
             c.delete('all')
             half=min(460,max(32,x-6))
-            for j,col in enumerate(('#56565e','#242429','#131316','#101012')):
+            # Silver rim and inward reflection, drawn only on resize.
+            for j in range(20):
                 a,b=x-half+j,x+half-j
                 t,u=6+j,218-j
-                c.create_polygon(a+26,t,b-26,t,b,t,b,t+26,b,u-26,b,u,b-26,u,a+26,u,a,u,a,u-26,a,t+26,a,t,smooth=True,splinesteps=32,fill=col)
-            for j in range(60):
-                v=41-int(j*25/59)
-                c.create_line(a+18,12+j,b-18,12+j,fill='#%02x%02x%02x'%(v,v,v+2))
-            c.create_line(a+32,7,b-32,7,fill='#888890')
-            c.create_text(x,51,text='L I Z A',fill='#ffffff',font=('Segoe UI',17,'bold'))
-            c.create_text(x,180,text='V O I C E    /    3.8',fill='#bdbdc7',font=('Segoe UI',9))
+                v=221 if j==0 else int(5+90*(.79**j))
+                tone='#%02x%02x%02x'%(v,v,v)
+                c.create_polygon(a,t,b-28,t,b,t,b,t+28,b,u,a+28,u,a,u,a,u-28,a,t,a,t,smooth=True,splinesteps=40,fill=tone)
+            for side in (-1,1):
+                for j in range(19,0,-1):
+                    v=int(9+130*(.82**(j-1)))
+                    c.create_line(x+side*half*.92,194,x+side*half*.60,164,x+side*half*.43,30,smooth=True,splinesteps=60,width=j,fill='#%02x%02x%02x'%(v,v,v))
+            c.create_text(x,51,text='L I Z A',fill='#ffffff',font=('Georgia',19,'bold'))
+            c.create_text(x,180,text='V O I C E    /    3.8.1',fill='#bdbdc7',font=('Segoe UI',9))
             self.bars=[]
             for i in range(-24,25):
                 color='#ff%02x%02x'%(225-4*abs(i),166-4*abs(i))
@@ -545,7 +548,7 @@ class App:
         for i,item in enumerate(self.bars,-24):
             d=abs(i)
             y=1+48*h[d]*(1-d/31)
-            px=x+i*min(11,x/28)
+            px=x+i*min(11,x/34)
             c.coords(item,px,115-y,px,115+y)
         self.r.after(40,self.animate)
 
