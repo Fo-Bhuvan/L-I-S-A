@@ -9,8 +9,10 @@ from tkinter.scrolledtext import ScrolledText
 home = Path.home()
 events = queue.Queue()
 mute_until = 0
+level=(0,0)
 speaker_busy = threading.Event()
-HELP = """Say “Hey Liza”, pause for Listening, then speak within 15 seconds. Or say “Hey Liza open calculator”.
+HELP = """Shutdown my laptop / Restart my laptop / Sleep. Repeat Hey Liza confirm shutdown, confirm restart or confirm sleep within 30 seconds. Hey Liza cancel clears a pending request.
+Say “Hey Liza”, pause for Listening, then speak within 15 seconds. Or say “Hey Liza open calculator”.
 
 Open calculator / notepad / explorer / settings / GitHub / YouTube / Google
 Search React tutorials · time · date · note Buy milk · show notes
@@ -181,10 +183,40 @@ def desktop(k):
 def manual_only(s):
     return bool(re.search(r'(clear\s+chat|forget\s+memories)',s,re.I))
 
+pending_power=None
+
+def power(k):
+    global pending_power
+    old,pending_power=pending_power,None
+    if k in ('cancel','cancel shutdown','cancel restart','cancel sleep'):
+        return 'Power request cleared.'
+    if k.startswith('confirm '):
+        action=k[8:]
+        if not old or old[0]!=action or time.monotonic()>old[1]:
+            return 'No matching active power request.'
+        if action=='sleep':
+            import ctypes
+            if not ctypes.windll.powrprof.SetSuspendState(0,0,0):
+                return 'Windows could not enter sleep.'
+        else:
+            subprocess.run(['shutdown.exe','/s' if action=='shutdown' else '/r','/t','0'],check=True,creationflags=0x08000000)
+        return 'Requested '+action+'.'
+    m=re.fullmatch(r'(shutdown|shut down|restart|reboot|sleep)(?: (?:my |the )?(?:pc|computer|laptop))?',k)
+    if m:
+        action={'shut down':'shutdown','reboot':'restart'}.get(m[1],m[1])
+    elif re.fullmatch(r'put (?:my |the )?(?:pc|computer|laptop) (?:to sleep|in sleep mode)',k):
+        action='sleep'
+    else:
+        return None
+    pending_power=(action,time.monotonic()+30)
+    return 'Save your work. Within 30 seconds say Hey Liza confirm '+action+', or Hey Liza cancel.'
+
 def run(s,language='Auto',spoken=False):
     s=re.sub(r'^(?:hey\s+)?(?:liza|lisa|लीजा)[, ]+','',s.strip(),flags=re.I).strip().rstrip('?!।.')
     k=s.casefold()
     notes=home/'LIZA-notes.txt'
+    result=power(k)
+    if result is not None: return result
     result=desktop(k)
     if result is not None: return result
     if k=='help': return HELP
@@ -245,6 +277,18 @@ $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Speech
 $r=New-Object System.Speech.Recognition.SpeechRecognitionEngine
 $r.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar))
+$r.EndSilenceTimeout=[TimeSpan]::FromMilliseconds(240)
+$r.EndSilenceTimeoutAmbiguous=[TimeSpan]::FromMilliseconds(510)
+Add-Type -ReferencedAssemblies ($r.GetType().Assembly.Location) -TypeDefinition @'
+using System;
+using System.Speech.Recognition;
+public static class Meter {
+ public static void Attach(SpeechRecognitionEngine r){
+ r.AudioLevelUpdated += (sender,e)=>Console.WriteLine("LEVEL "+e.AudioLevel);
+ }
+}
+'@
+[Meter]::Attach($r)
 $r.SetInputToDefaultAudioDevice()
 [Console]::WriteLine('READY')
 while($true){
@@ -294,10 +338,14 @@ def wake(t,until,now):
     return (t,0) if now<until else ('',0)
 
 def listen(p):
+    global level
     until=0
     try:
         for line in p.stdout:
             line=line.strip()
+            if line.startswith(b'LEVEL '):
+                level=(time.monotonic(),min(1,(int(line[6:])/65)**0.6))
+                continue
             if line==b'READY':
                 events.put(('mic',p,'Waiting for Hey Liza'))
                 continue
@@ -325,12 +373,16 @@ class App:
         self.until=0
         bg='#090f20'
         cyan='#69f4de'
-        r.title('LIZA  /  3.2')
+        r.title('LIZA  /  3.5 preview')
         r.geometry('780x700')
         r.minsize(540,520)
         r.configure(bg=bg,padx=20,pady=14)
-        self.orb=tk.Canvas(r,height=112,bg=bg,highlightthickness=0)
+        self.orb=tk.Canvas(r,height=158,bg=bg,highlightthickness=0)
         self.orb.pack(fill='x')
+        self.history=[0]*25
+        r.option_add('*Font','{Segoe UI} 10')
+        for key,value in [('background','#26334e'),('foreground','#f2f6ff'),('relief','flat'),('padX',12),('padY',6)]:
+            r.option_add('*Button.'+key,value)
         self.animate()
         self.status=tk.StringVar(value='Ready  /  Microphone off')
         tk.Label(r,textvariable=self.status,bg=bg,fg=cyan,wraplength=480).pack()
@@ -345,7 +397,7 @@ class App:
         tk.OptionMenu(bar,self.lang,'Auto','English','Hindi','Hinglish').pack(side='left')
         bottom=tk.Frame(r,bg=bg)
         bottom.pack(side='bottom',fill='x',pady=8)
-        tk.Button(bottom,text='Send',bg=cyan,width=10,command=self.send).pack(side='right')
+        tk.Button(bottom,text='Send',fg=bg,bg=cyan,width=10,command=self.send).pack(side='right')
         self.auto=tk.BooleanVar(value=True)
         self.deadline=None
         self.draft=tk.StringVar()
@@ -379,11 +431,24 @@ class App:
         c=self.orb
         c.delete('all')
         x=c.winfo_width()/2
-        for radius,color in [(51,'#345687'),(44,'#69f4de'),(38,'#678aff')]:
-            for a in range(0,360,90):
-                c.create_arc(x-radius,56-radius,x+radius,56+radius,start=a+time.monotonic()*(radius-45)*4,extent=72,style='arc',outline=color,width=2)
-        c.create_text(x,56,text='L I Z A',fill='white',font=('Segoe UI',11,'bold'))
-        self.r.after(90,self.animate)
+        w=2*x
+        c.create_rectangle(1,1,w-1,156,fill='#11192e',outline='#445270')
+        c.create_line(12,2,w-12,2,fill='#647697')
+        c.create_text(x,27,text='L I Z A     /     3.5',fill='#edf5ff',font=('Segoe UI',13,'bold'))
+        stamp,v=level
+        if not self.p or time.monotonic()-stamp>.16: v=0
+        h=self.history
+        h.insert(0,max(v,h[0]*.74))
+        h.pop()
+        for i in range(-24,25):
+            d=abs(i)
+            y=2+42*h[d]*(1-d/31)
+            px=x+i*min(10,w/56)
+            color='#%02x%02xff'%(95+3*d,237-4*d)
+            for width,tint in [(9,'#243452'),(4,color)]:
+                c.create_line(px,89-y,px,89+y,width=width,fill=tint,capstyle='round')
+        c.create_text(x,142,text='VOICE INPUT',fill='#a6bad7',font=('Segoe UI',8))
+        self.r.after(40,self.animate)
 
     def write(self,name,t):
         self.log.config(state='normal')
@@ -472,10 +537,11 @@ class App:
                     self.p=None
                     self.mic.config(text='Enable Hey Liza')
                     self.status.set('Mic stopped. Check microphone permissions and Windows desktop speech recognizer. Win + H is available separately.')
-        self.r.after(80,self.poll)
+        self.r.after(25,self.poll)
 
 if __name__=='__main__':
     root=tk.Tk()
     App(root)
     root.mainloop()
+
 
