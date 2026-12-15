@@ -37,10 +37,17 @@ class Preview(unittest.TestCase):
         self.assertNotIn('local question',str(self.calls[-1]))
         self.run_cmd('clear chat')
         self.assertFalse(self.g['cloud_history'])
+    def test_launch(self):
+        self.g['run']=Mock(return_value='requested')
+        for q in ['open Spotify on my laptop','laptop pe spotify kholo','लैपटॉप पर स्पॉटिफाई खोलो']:
+            self.assertEqual(self.phone(q),'requested')
+            self.g['run'].assert_called_with('open spotify')
+        self.phone('open LIZA')
+        self.assertEqual(self.g['events'].get_nowait()[0],'show_liza')
     def test_phone(self):
         self.assertEqual(self.phone('Chrome kholo'),'launch')
         self.assertEqual(self.phone('volume 50% kar do'),('audio','50'))
-        for s in ('shutdown','open powershell','volume 110','open spotify'):
+        for s in ('shutdown','open powershell','volume 110','open powershell.exe'):
             self.assertIn('Unsupported',self.phone(s))
         self.g['cloud_key']='mock'
         self.assertEqual(self.phone('Hi'),'local')
