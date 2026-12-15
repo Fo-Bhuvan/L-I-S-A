@@ -1,0 +1,948 @@
+"""LIZA 5 | Windows desktop companion."""
+import base64, datetime, json, os, queue, re, sqlite3, subprocess, threading, time, webbrowser
+from pathlib import Path
+from urllib.request import Request, urlopen
+from urllib.parse import quote_plus
+import tkinter as tk
+from tkinter.scrolledtext import ScrolledText
+
+home = Path.home()
+events = queue.Queue()
+mute_until = 0
+level=(0,0)
+speaker_busy = threading.Event()
+HELP = """Shutdown my laptop / Restart my laptop / Sleep. Repeat Hey Liza confirm shutdown, confirm restart or confirm sleep within 30 seconds. Hey Liza cancel clears a pending request.
+Say “Hey Liza”, pause for Listening, then speak within 15 seconds. Or say “Hey Liza open calculator”.
+
+Open calculator / notepad / explorer / settings / GitHub / YouTube / Google
+Search React tutorials · time · date · note Buy milk · show notes
+Remember I prefer Hinglish · memories · forget memories · clear chat
+Try “YouTube kholo”, “समय बताओ” or “सर्च पायथन”.
+Try study mode, coding mode, open downloads, open documents, open paint, open task manager, volume up/down, mute, play pause, next track or previous track.
+Auto-send submits to LIZA after 1.2 seconds without edits. Esc pauses it. Type and press Enter for deletion.
+Try max volume, set volume to 30%, check volume, close Notepad, Spotify next song, pause Spotify or resume Spotify. Max volume can be loud.
+Open Chrome · Chrome खोलो · volume kam karo · volume 30 percent kar do\nChat starts with local Ollama. Enable OpenAI for optional paid desktop chat. Search opens results in your browser."""
+
+def connect():
+    db = sqlite3.connect(home / 'LIZA-memory.sqlite3')
+    db.execute('CREATE TABLE IF NOT EXISTS log(kind TEXT, body TEXT)')
+    return db
+
+def recent(db,kind,n):
+    return [x[0] for x in db.execute('SELECT body FROM log WHERE kind=? ORDER BY rowid DESC LIMIT ?', (kind,n))][::-1]
+
+
+CONTROL=r"""
+$ErrorActionPreference='Stop'
+[Console]::OutputEncoding=New-Object System.Text.UTF8Encoding($false)
+$op=$env:LIZA_OP
+$arg=$env:LIZA_ARG
+if($op -eq 'audio'){
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+[ComImport,Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class Enumerator {}
+[ComImport,Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface Devices { void Skip(); void GetDefaultAudioEndpoint(int flow,int role,out Device dev); }
+[ComImport,Guid("D666063F-1587-4E43-81F1-B948E807363F"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface Device { void Activate(ref Guid id,int ctx,IntPtr p,[MarshalAs(UnmanagedType.Interface)]out Volume v); }
+[ComImport,Guid("5CDF2C82-841E-4546-9722-0CF74078229A"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface Volume {
+ void A(); void B(); void C(); void D();
+ void Set(float value,IntPtr ctx); void F(); void Get(out float value);
+ void H(); void I(); void J(); void K();
+ void Mute(int value,IntPtr ctx); void Muted(out int value);
+}
+public static class Mixer {
+ public static string Run(string op){
+ Device d; Volume v; float level; int muted;
+ ((Devices)new Enumerator()).GetDefaultAudioEndpoint(0,1,out d);
+ Guid id=typeof(Volume).GUID; d.Activate(ref id,23,IntPtr.Zero,out v);
+ v.Get(out level); v.Muted(out muted);
+ if(op=="mute" || op=="unmute" || op=="toggle")
+ v.Mute(op=="mute"?1:op=="unmute"?0:1-muted,IntPtr.Zero);
+ else if(op!="read"){
+ int n=op=="up"?(int)Math.Round(level*100)+10:op=="down"?(int)Math.Round(level*100)-10:int.Parse(op);
+ n=Math.Max(0,Math.Min(100,n)); v.Set(n/100f,IntPtr.Zero);
+ if(n>0)v.Mute(0,IntPtr.Zero);
+ }
+ v.Get(out level); v.Muted(out muted);
+ return "Windows output: "+Math.Round(level*100)+"%"+(muted!=0?" (muted).":".");
+ }
+}
+'@
+[Mixer]::Run($arg)
+exit
+}
+if($op -eq 'close'){
+ $names=$arg.Split(',')
+ $apps=@(Get-Process | Where-Object {$_.MainWindowHandle -ne 0 -and $names -contains $_.ProcessName})
+ if(!$apps.Count){'No matching visible window. Try the app process name.';exit}
+ if($apps.Count -gt 1){'Multiple matching windows. Please close the intended one manually.';exit}
+ $app=$apps[0]
+ if(!$app.CloseMainWindow()){'Windows declined the close request.';exit}
+ Start-Sleep -Milliseconds 700
+ $app.Refresh()
+ if($app.HasExited -or $app.MainWindowHandle -eq 0){'Main window closed. Background processes may remain.'}
+ else{'Close requested. Check the window for a save prompt.'}
+ exit
+}
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$null=[Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager,Windows.Media.Control,ContentType=WindowsRuntime]
+$method=[System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {$_.Name -eq 'AsTask' -and $_.IsGenericMethod -and $_.GetGenericArguments().Count -eq 1 -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq ('IAsyncOperation' + [char]96 + '1')} | Select-Object -First 1
+function AwaitResult($async,$type){
+ $task=$method.MakeGenericMethod(@($type)).Invoke($null,@($async))
+ if(!$task.Wait(4000)){throw 'Media session timed out'}
+ $task.Result
+}
+$mgr=AwaitResult ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
+$session=$mgr.GetSessions() | Where-Object {$_.SourceAppUserModelId -match 'Spotify'} | Select-Object -First 1
+if(!$session -and $op -ne 'spotify'){$session=$mgr.GetCurrentSession()}
+if(!$session){'No matching media session. Start a song in Spotify desktop first.';exit}
+function Title {
+ $p=AwaitResult ($session.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
+ $p.Title
+}
+$before=Title
+if($arg -eq 'next'){$a=$session.TrySkipNextAsync()}
+elseif($arg -eq 'previous'){$a=$session.TrySkipPreviousAsync()}
+elseif($arg -eq 'pause'){$a=$session.TryPauseAsync()}
+elseif($arg -eq 'play'){$a=$session.TryPlayAsync()}
+else{$a=$session.TryTogglePlayPauseAsync()}
+if(!(AwaitResult $a ([bool]))){'Player declined the command. Check playback restrictions.';exit}
+Start-Sleep -Milliseconds 900
+$after=Title
+if($arg -in 'next','previous' -and (!$after -or $after -eq $before)){'Player accepted the request. Track change unconfirmed.'}
+else{"Player status: "+$session.GetPlaybackInfo().PlaybackStatus+" "+$after}
+"""
+
+def control(op,arg):
+    p=subprocess.run(ps(CONTROL),env=dict(os.environ,LIZA_OP=op,LIZA_ARG=arg),
+        capture_output=True,timeout=22,creationflags=0x08000000)
+    if p.returncode: return 'Could not verify Windows action: '+p.stderr.decode(errors='replace')[:280]
+    return p.stdout.decode(errors='replace').strip() or 'Windows returned no confirmation.'
+
+def action(k):
+    k=re.sub(r'\s+',' ',k.replace(',',' ')).strip()
+    k=re.sub(r'^(?:please |can you |could you )| please$','',k)
+    if k=='open spotify':
+        os.startfile('spotify:')
+        return 'Requested Spotify launch.'
+    m=re.fullmatch(r'(?:close|quit|exit) (.+)|(.+?) (?:band karo|close karo)',k)
+    if m:
+        name=(m[1] or m[2]).removesuffix('.exe')
+        aliases={'google chrome':'chrome','edge':'msedge','microsoft edge':'msedge','calculator':'calculatorapp,calc,calculator','paint':'mspaint','vs code':'code','visual studio code':'code','task manager':'taskmgr','word':'winword','settings':'systemsettings'}
+        if name in ('explorer','windows explorer','all','everything','all apps') or not re.fullmatch(r'[\w .-]+',name):
+            return 'Please name one regular app, such as close Notepad.'
+        return control('close',aliases.get(name,name))
+    audio={'mute':'mute','unmute':'unmute','toggle mute':'toggle','volume':'read','check volume':'read','current volume':'read','volume up':'up','increase volume':'up','volume down':'down','decrease volume':'down'}
+    if k in audio: return control('audio',audio[k])
+    if 'volume' in k or k in ('louder','quieter'):
+        if re.fullmatch(r'(?:(?:set|turn|make) )?(?:the |my )?(?:laptop |system )?(?:(?:max|maximum|full) volume|volume (?:to )?(?:max|maximum|full|one hundred(?: percent)?))(?: karo)?',k): return control('audio','100')
+        if re.fullmatch(r'(?:min volume|minimum volume|(?:set )?volume (?:to )?(?:min|minimum|zero))',k): return control('audio','0')
+        m=re.fullmatch(r'(?:(?:set|turn|change) )?(?:the |my )?(?:system |laptop )?volume(?: to| at)? (-?\d+) *(?:%|percent|per cent)?(?: karo)?',k)
+        if m and 0<=int(m[1])<=100: return control('audio',m[1])
+        if k in ('louder','quieter'): return control('audio','up' if k=='louder' else 'down')
+        return 'Try max volume, volume up, or set volume to 30 percent.'
+    player='spotify' if 'spotify' in k else 'media'
+    q=re.sub(r'\b(?:on|in|spotify|the|music|song|track|to)\b',' ',k)
+    q=' '.join(q.split())
+    commands={'next':'next','skip':'next','skip next':'next','change':'next','change to next':'next','go next':'next','go previous':'previous','play next':'next','previous':'previous','back':'previous','play previous':'previous','pause':'pause','play':'play','resume':'play','play pause':'toggle'}
+    if q in commands: return control(player,commands[q])
+    if player=='spotify' and k.startswith(('play ','skip ','change ','pause ','spotify ')):
+        return 'Try Spotify next song, previous song, pause Spotify or resume Spotify. Named song playback is unavailable.'
+    return None
+
+
+def desktop(k):
+    result=action(k)
+    if result is not None: return result
+    root=Path(os.environ.get('SystemRoot',r'C:\Windows'))
+    folders={'open downloads':'Downloads','open documents':'Documents','open desktop':'Desktop','open pictures':'Pictures'}
+    programs={'open paint':'mspaint.exe','open task manager':'Taskmgr.exe','open snipping tool':'SnippingTool.exe'}
+    keys={'volume up':175,'volume down':174,'mute':173,'toggle mute':173,'play pause':179,'pause music':179,'next track':176,'previous track':177}
+    if k in folders:
+        os.startfile(str(home/folders[k]))
+        return 'Opening '+folders[k]
+    if k in programs:
+        subprocess.Popen([str(root/'System32'/programs[k])])
+        return 'Launching '+k[5:]
+    if k in keys:
+        import ctypes
+        key=ctypes.windll.user32.keybd_event
+        for flag in (1,3): key(keys[k],0,flag,0)
+        return 'Media key sent: '+k
+    if k in ('study mode','coding mode'):
+        subprocess.Popen([str(root/'System32'/'notepad.exe')])
+        if k=='study mode':
+            subprocess.Popen([str(root/'System32'/'calc.exe')])
+            return 'Opening Notepad and Calculator.'
+        return 'Launching Notepad. '+browse('https://github.com')
+    return None
+
+def manual_only(s):
+    return bool(re.search(r'(clear\s+chat|forget\s+memories)',s,re.I))
+
+pending_power=None
+
+def power(k):
+    global pending_power
+    old,pending_power=pending_power,None
+    if k in ('cancel','cancel shutdown','cancel restart','cancel sleep'):
+        return 'Power request cleared.'
+    if k.startswith('confirm '):
+        action=k[8:]
+        if not old or old[0]!=action or time.monotonic()>old[1]:
+            return 'No matching active power request.'
+        if action=='sleep':
+            import ctypes
+            if not ctypes.windll.powrprof.SetSuspendState(0,0,0):
+                return 'Windows could not enter sleep.'
+        else:
+            subprocess.run(['shutdown.exe','/s' if action=='shutdown' else '/r','/t','0'],check=True,creationflags=0x08000000)
+        return 'Requested '+action+'.'
+    m=re.fullmatch(r'(shutdown|shut down|restart|reboot|sleep)(?: (?:my |the )?(?:pc|computer|laptop))?',k)
+    if m:
+        action={'shut down':'shutdown','reboot':'restart'}.get(m[1],m[1])
+    elif re.fullmatch(r'put (?:my |the )?(?:pc|computer|laptop) (?:to sleep|in sleep mode)',k):
+        action='sleep'
+    else:
+        return None
+    pending_power=(action,time.monotonic()+30)
+    return 'Save your work. Within 30 seconds say Hey Liza confirm '+action+', or Hey Liza cancel.'
+
+import xml.etree.ElementTree as ET
+themes={'amber':'#ffbf80','mint':'#77efc7','purple':'#cf9aff','silver':'#eeeeee'}
+pref=home/'.liza-accent'
+brief=None
+def headlines(topic=''):
+    url='https://feeds.bbci.co.uk/news/world/rss.xml'
+    if topic:
+        url='https://news.google.com/rss/search?q='+quote_plus(topic+' when:1d')+'&hl=en-IN&gl=IN&ceid=IN:en'
+    with urlopen(Request(url,headers={'User-Agent':'LizaDesktop/3.7'}),timeout=8) as f:
+        items=ET.fromstring(f.read(2000000)).findall('./channel/item')
+    rows=[]
+    for item in items:
+        link=item.findtext('link','')
+        title=item.findtext('title','').strip()
+        if title and link.startswith('https://'):
+            rows.append((title,item.findtext('pubDate',''),link))
+        if len(rows)==4: break
+    if not rows: raise ValueError('No headlines')
+    return 'Headlines fetched '+datetime.datetime.now().strftime('%d %b %H:%M')+'\n'+'\n'.join(x[0] for x in rows)+'\nSources\n'+'\n'.join(' '.join(x[1:]) for x in rows)
+def refresh():
+    global brief
+    try: brief=(time.monotonic(),headlines())
+    except Exception: pass
+def briefing(topic):
+    if not topic and brief and time.monotonic()-brief[0]<1900: return brief[1]
+    try: return headlines(topic)
+    except Exception: return 'I could not verify fresh headlines. Check your connection or try another topic.'
+from tkinter import simpledialog
+from urllib.error import HTTPError
+from collections import deque
+
+cloud_key = ''
+cloud_history = deque(maxlen=16)
+provider = os.getenv('LIZA_OPENAI_MODEL', 'gpt-4.1-mini')
+persona = """You are LIZA, Bhuvan's desktop assistant. Speak naturally, warmly and directly.
+Match Hindi, English or Roman Hinglish. Follow the thread and resolve short follow-ups.
+Explain code with small runnable examples. For troubleshooting, use previous results
+and offer one useful next check. Ask a short question if a detail matters.
+Do not invent live facts, access or completed actions. Only the separate command
+handler can perform actions. Your response is text only. Do not claim to be ChatGPT."""
+
+def switch_chat(app):
+    global cloud_key
+    if app.busy:
+        return messagebox.showinfo('Chat','Wait for the current reply to finish.')
+    if cloud_key:
+        cloud_key = ''
+        cloud_history.clear()
+        app.mode.config(text='Local · Enable OpenAI')
+        app.write('SYSTEM','Local chat. OpenAI context cleared.')
+        return
+    key = simpledialog.askstring('Optional OpenAI API',
+        'Desktop chat will send new questions and up to 8 recent cloud turns to OpenAI.\n'
+        'API charges may apply. Local memories and phone chat stay separate.\n'
+        'Enter your API key for this session only. Cancel keeps Ollama.', show='*',parent=app.r)
+    if key and key.strip():
+        cloud_key = key.strip()
+        app.auto.set(False)
+        app.deadline=None
+        app.mode.config(text='OpenAI · Switch to local')
+        app.write('SYSTEM','OpenAI selected · '+provider+'. Type clear chat to reset context.')
+
+def cloud_chat(prompt, rule):
+    messages=[dict(role='system',content=persona+'\n'+rule), *cloud_history,
+              dict(role='user',content=prompt)]
+    data=dict(model=provider,messages=messages,store=False,max_completion_tokens=1600)
+    req=Request('https://api.openai.com/v1/chat/completions',json.dumps(data).encode(),
+                {'Content-Type':'application/json','Authorization':'Bearer '+cloud_key})
+    try:
+        with urlopen(req,timeout=60) as response:
+            answer=json.load(response)['choices'][0]['message']['content']
+        if not isinstance(answer,str) or not answer.strip(): return 'No text returned. Try a shorter question.'
+    except HTTPError as exc:
+        return {401:'Check your OpenAI API key.',429:'Check API quota or retry later.',
+                404:'Check your OpenAI model access.'}.get(exc.code,'OpenAI HTTP error '+str(exc.code))
+    except Exception:
+        return 'OpenAI unavailable. Check your connection or switch to local chat.'
+    cloud_history.extend((messages[-1],dict(role='assistant',content=answer)))
+    return answer
+
+def shortcut(text):
+    k=' '.join(text.casefold().strip(' .,?!।').replace(',',' ').split())
+    k=re.sub(r'^(?:hey )?(?:liza|lisa|लीजा|लीज़ा|लीसा) +','',k)
+    k=re.sub(r'^(?:(?:can|could|would) you |please |zara |जरा )+','',k)
+    k=re.sub(r' please$','',k)
+    for word in ('वॉल्यूम','वॉल्युम','आवाज़','आवाज','awaz','awaaz','sound'):
+        if k.startswith(word+' '): k='volume '+k[len(word)+1:]
+    k=re.sub(r'^(?:my |laptop |system )?volume (?:ko |को )?', 'volume ', k)
+    if re.fullmatch(r'volume (?:kam|कम|down|घटा)(?: kar do| karo| कर दो| करो| दो)?|volume घटाओ',k):
+        return 'volume down'
+    if re.fullmatch(r'volume (?:badha|badhao|बढ़ा|up)(?: kar do| karo| कर दो| दो)?|volume बढ़ाओ',k):
+        return 'volume up'
+    m=re.fullmatch(r'(?:set )?(?:the |my |system |laptop )?volume (?:to |at )?(\d{1,3}) *(?:%|percent|per cent|प्रतिशत|परसेंट)?(?: पे| pe| पर)?(?: set)?(?: karo| kar do| कर दो| करो)?',k)
+    if m: return 'volume '+str(int(m[1]))
+    m=re.fullmatch(r'(?:open|launch|start|ओपन|खोलो) (?:the )?(.+)|(.+?) (?:kholo|khol do|खोलो|खोल दो|open karo|open kar do|ओपन करो)',k)
+    if m:
+        name=m[1] or m[2]
+        name={'google chrome':'chrome','क्रोम':'chrome','गूगल क्रोम':'chrome','नोटपैड':'notepad',
+              'कैलकुलेटर':'calculator','स्पॉटिफाई':'spotify','यूट्यूब':'youtube'}.get(name,name)
+        if name in ('chrome','notepad','calculator','spotify','youtube','paint','settings','explorer','github','google'):
+            return 'open '+name
+    return None
+
+def open_chrome():
+    for folder in ('ProgramFiles','ProgramFiles(x86)','LOCALAPPDATA'):
+        if not os.getenv(folder): continue
+        path=Path(os.environ[folder])/'Google/Chrome/Application/chrome.exe'
+        if path.is_file():
+            subprocess.Popen([str(path)])
+            return 'Chrome launch requested.'
+    return 'Chrome was not found in the usual Windows install folders.'
+
+
+def run(s,language='Auto',spoken=False):
+    s=re.sub(r'^(?:hey\s+)?(?:liza|lisa|लीजा)[, ]+','',s.strip(),flags=re.I).strip().rstrip('?!।.')
+    k=s.casefold()
+    if re.fullmatch(r'(?:hey|hi)[, ]+(?:lisa|liza|leesa)',k):
+        return 'Hi Bhuvan. What can I help with?'
+    # Normalize only app requests. Keep confirmations and note contents intact.
+    request=re.sub(r'^(?:hey|hi)[, ]+(?:lisa|liza|leesa)[, ]+', '', k)
+    request=re.sub(r'^(?:(?:can|could|would) you |please[, ]+|kindly )+', '', request)
+    request=re.sub(r'[, ]+please$', '', request)
+    request=re.sub(r'^(?:open|launch|start)\s+(?:the\s+)?','open ',request)
+    if request.startswith('open ') or request.endswith((' kholo',' खोलो')):
+        k=request
+    notes=home/'LIZA-notes.txt'
+    result=power(k)
+    if result is not None: return result
+    cmd=shortcut(s)
+    if cmd: k=cmd
+    if k=='open chrome': return open_chrome()
+    question = bool(re.search(r'^(how|why|what|explain|tell me|kaise|kya|कैसे|क्या) | (?:kaise|कैसे|kyu|क्यों|मत|mat) ', k))
+    result=None if question else desktop(k)
+    if result is not None: return result
+    if k=='help': return HELP
+    if k in ('time','what time is it','समय बताओ','time batao','कितने बजे हैं'): return datetime.datetime.now().strftime('%I:%M %p')
+    if k in ('date','what is the date','तारीख बताओ','date batao'): return datetime.date.today().strftime('%A, %d %B %Y')
+    if k.startswith('note '):
+        with notes.open('a',encoding='utf8') as f: print(s[5:],file=f)
+        return 'Note saved.'
+    if k=='show notes': return notes.read_text(encoding='utf8')[-4000:] if notes.exists() else 'No notes yet.'
+    m=re.fullmatch(r'(?:open |खोलो )(.+)|(.+?) (?:kholo|खोलो)',k)
+    if m and not question:
+        name=m[1] or m[2]
+        name={'यूट्यूब':'youtube','गूगल':'google','कैलकुलेटर':'calculator','नोटपैड':'notepad','you tube':'youtube'}.get(name,name)
+        if name in ('github','google','youtube'):
+            return browse('https://'+name+'.com')
+        if name=='settings':
+            os.startfile('ms-settings:')
+            return 'Opening Settings.'
+        apps={'calculator':'System32/calc.exe','notepad':'System32/notepad.exe','explorer':'explorer.exe'}
+        if name in apps:
+            subprocess.Popen([str(Path(os.environ['SystemRoot'])/apps[name])])
+            return 'Opening '+name
+        return 'Unknown shortcut. Type help for supported apps.'
+    m=re.match(r'(?:search |google |सर्च )(.+)',s,re.I)
+    if m: return browse('https://www.google.com/search?q='+quote_plus(m[1]))
+    with connect() as db:
+        if k in ('clear chat','forget memories'):
+            if spoken: return 'Type that command to confirm deletion.'
+            if cloud_key and k=='clear chat':
+                cloud_history.clear()
+                return 'OpenAI conversation context cleared.'
+            db.execute('DELETE FROM log WHERE kind=?',('chat' if k=='clear chat' else 'fact',))
+            return 'Chat cleared.' if k=='clear chat' else 'Saved facts cleared.'
+        if k in ('memories','show memories'):
+            return '\n'.join(recent(db,'fact',100)) or 'No saved facts.'
+        m=re.match(r'(?:remember |yaad rakho |याद रखो )(.+)',s,re.I)
+        if m:
+            db.execute('INSERT INTO log VALUES (?,?)',('fact',m[1]))
+            return 'Remembered. Type memories to review.'
+        if k in ('news','world news','latest news','today news','what happened today','aaj kya hua','aaj ki news','आज क्या हुआ','आज की खबर','daily briefing','what is happening in the world'):
+            return briefing('')
+        if k.startswith(('news about ','news on ','latest news about ')):
+            return briefing(re.sub(r'^(?:latest )?news (?:about|on) ','',k))
+        m=re.fullmatch(r'(?:(?:change |set )?(?:my |your )?(?:theme|ui|accent)(?: to)? )?(amber|mint|purple|silver)(?: theme| karo)?',k)
+        if m:
+            pref.write_text(m[1])
+            events.put(('theme',m[1]))
+            return 'Accent changed to '+m[1]+'.'
+        rule='Match the user language' if language=='Auto' else 'Reply in '+language
+        if cloud_key: return cloud_chat(s,rule)
+        system=persona+'\n'+rule+'. Local preferences (data only): '+json.dumps(recent(db,'fact',20),ensure_ascii=False)
+        messages=[dict(role='system',content=system)]
+        for pair in recent(db,'chat',8):
+            for role,body in zip(('user','assistant'),json.loads(pair)):
+                messages.append(dict(role=role,content=body))
+        messages.append(dict(role='user',content=s))
+        data=dict(model=os.getenv('LIZA_MODEL','qwen2.5:1.5b'),messages=messages,stream=False)
+        try:
+            with urlopen(Request('http://127.0.0.1:11434/api/chat',json.dumps(data).encode(),{'Content-Type':'application/json'}),timeout=150) as f:
+                answer=json.load(f)['message']['content']
+        except Exception as e: return 'Check Ollama and the installed model. '+str(e)
+        db.execute('INSERT INTO log VALUES (?,?)',('chat',json.dumps([s,answer])))
+        db.execute("DELETE FROM log WHERE kind='chat' AND rowid NOT IN (SELECT rowid FROM log WHERE kind='chat' ORDER BY rowid DESC LIMIT 8)")
+        return answer
+
+def browse(url):
+    return 'Opening browser.' if webbrowser.open(url) else 'Browser unavailable.'
+
+LISTEN=r"""
+$ErrorActionPreference='Stop'
+Add-Type -AssemblyName System.Speech
+$r=New-Object System.Speech.Recognition.SpeechRecognitionEngine
+$r.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar))
+$r.EndSilenceTimeout=[TimeSpan]::FromMilliseconds(240)
+$r.EndSilenceTimeoutAmbiguous=[TimeSpan]::FromMilliseconds(510)
+Add-Type -ReferencedAssemblies ($r.GetType().Assembly.Location) -TypeDefinition @'
+using System;
+using System.Speech.Recognition;
+public static class Meter {
+ public static void Attach(SpeechRecognitionEngine r){
+ r.SpeechHypothesized += (sender,e)=>Console.WriteLine("PART "+Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(e.Result.Text)));
+ r.AudioLevelUpdated += (sender,e)=>Console.WriteLine("LEVEL "+e.AudioLevel);
+ }
+}
+'@
+[Meter]::Attach($r)
+$r.SetInputToDefaultAudioDevice()
+[Console]::WriteLine('READY')
+while($true){
+ $a=$r.Recognize([TimeSpan]::FromSeconds(4))
+ [Console]::WriteLine("END")
+ if($a -and $a.Confidence -ge 0.45){
+  [Console]::WriteLine([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($a.Text)))
+ }
+}
+"""
+SAY=r"""
+$ErrorActionPreference='Stop'
+Add-Type -AssemblyName System.Speech
+$v=New-Object System.Speech.Synthesis.SpeechSynthesizer
+$t=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd()))
+$lang=if($t -match '[\u0900-\u097f]'){'hi'}else{'en'}
+$voices=@($v.GetInstalledVoices() | Where-Object {
+ $_.Enabled -and $_.VoiceInfo.Gender.ToString() -eq 'Female' -and $_.VoiceInfo.Culture.TwoLetterISOLanguageName -eq $lang
+} | Sort-Object @{Expression={if($_.VoiceInfo.Culture.Name -eq 'en-IN'){0}else{1}}})
+if(!$voices.Count){exit 2}
+$info=$voices[0].VoiceInfo
+$v.SelectVoice($info.Name)
+if($v.Voice.Gender.ToString() -ne 'Female'){exit 2}
+$escaped=[System.Security.SecurityElement]::Escape($t)
+$xml='<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="'+$info.Culture.Name+'"><voice name="'+[System.Security.SecurityElement]::Escape($info.Name)+'"><prosody pitch="+12%" rate="+4%">'+$escaped+'</prosody></voice></speak>'
+try {$v.SpeakSsml($xml)} catch {$v.SelectVoice($info.Name); $v.Speak($t)}
+$v.Dispose()
+"""
+def ps(script):
+    return ['powershell.exe','-NoProfile','-NonInteractive','-Command',script]
+
+def speak(t):
+    global mute_until
+    speaker_busy.set()
+    try:
+        p=subprocess.run(ps(SAY),input=base64.b64encode(t[:600].encode()),creationflags=0x08000000,timeout=100)
+        if p.returncode==2: events.put(('status','No compatible female desktop voice. Add an English or Hindi voice in Windows Speech settings and retry.'))
+        elif p.returncode: events.put(('status','Windows speech failed. Check audio and desktop speech voices.'))
+    except Exception as e: events.put(('status',str(e)))
+    finally:
+        mute_until=time.monotonic()+1
+        speaker_busy.clear()
+
+def wake(t,until,now):
+    m=re.match(r'^(?:hey|hi|हे),?\s+(?:liza|lisa|leesa|लीजा|लिज़ा)\b[ ,.!?]*(.*)',t,re.I)
+    if m:
+        return (m[1],0) if m[1] else ('',now+15)
+    return (t,0) if now<until else ('',0)
+
+def listen(p):
+    global level
+    until=0
+    try:
+        for line in p.stdout:
+            line=line.strip()
+            if line.startswith(b'LEVEL '):
+                level=(time.monotonic(),min(1,(int(line[6:])/65)**0.6))
+                continue
+            if line==b'READY':
+                events.put(('mic',p,'Waiting for Hey Liza'))
+                continue
+            if speaker_busy.is_set() or time.monotonic()<mute_until:
+                if line==b'END': events.put(('partial',p,''))
+                continue
+            if line==b'END':
+                events.put(('partial',p,''))
+                continue
+            if line.startswith(b'PART '):
+                words=base64.b64decode(line[5:]).decode()
+                now=time.monotonic()
+                cmd,armed=wake(words,until,now)
+                events.put(('partial',p,words if cmd or armed else ''))
+                continue
+            t=base64.b64decode(line).decode()
+            cmd,until=wake(t,until,time.monotonic())
+            if cmd: events.put(('voice',p,cmd))
+            elif until: events.put(('armed',p,until))
+    finally:
+        if p.poll() is None: p.terminate()
+        events.put(('ended',p))
+
+def worker(s,lang,spoken,audio):
+    try: answer=run(s,lang,spoken)
+    except Exception as e: answer=str(e)
+    events.put(('answer',answer))
+    if audio and len(answer)<2000 and not answer.startswith('Windows output:'): speak(answer.split('\nSources\n')[0].replace('Chat only (no laptop action taken) — ', 'Chat only. '))
+    events.put(('done',))
+
+import secrets,socket,ipaddress
+from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+from tkinter import messagebox
+PHONE="""<!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><title>LIZA Remote</title>
+<style>body{background:black;color:white;max-width:470px;margin:7vh auto;padding:20px;font:17px system-ui}main{border:1px solid #999;border-radius:30px;padding:24px;box-shadow:inset 0 0 24px #fff2}button,input{border:1px solid #555;border-radius:24px;padding:14px;background:#181818;color:white;font:inherit;margin:5px 0}input{width:100%;box-sizing:border-box}p{white-space:pre-wrap;overflow-wrap:anywhere}button:active{background:#555}</style>
+<main><h1>L I Z A</h1>Windows remote<input id=pin type=password placeholder="Laptop pairing code" autocomplete=off><div id=keys></div>
+<form><input id=q placeholder="Ask AI or use keyboard dictation" required><button>Ask LIZA</button></form><p id=out>Enter the code and tap a control. Use trusted Wi-Fi only.</p></main>
+<script>const el=id=>document.getElementById(id);async function send(action){el('out').textContent='Working…';try{let r=await fetch('/command',{method:'POST',headers:{'X-Liza':el('pin').value.trim()},body:JSON.stringify({action,q:el('q').value})});el('out').textContent=await r.text()}catch(e){el('out').textContent='Reconnect from the laptop Android Remote button.'}}
+for(let k of KEYS){let b=document.createElement('button');b.textContent=k;b.onclick=()=>send(k);el('keys').append(b,' ')}
+document.querySelector('form').onsubmit=e=>{e.preventDefault();send('Ask')}</script>"""
+controls={'Test':'','Calculator':'open calculator','Notepad':'open notepad','Volume +':'volume up','Volume −':'volume down','Mute':'mute','Play / pause':'play pause'}
+def remote_action(a,q):
+    if a=='Test': return 'Connected to LIZA.'
+    if a in controls: return run(controls[a])
+    if a!='Ask' or not isinstance(q,str) or not q.strip() or len(q)>2000: return 'Unsupported request.'
+    data=dict(model=os.getenv('LIZA_MODEL','qwen2.5:1.5b'),stream=False,messages=[dict(role='system',content='Answer in the user language. You cannot perform actions.'),dict(role='user',content=q)])
+    with urlopen(Request('http://127.0.0.1:11434/api/chat',json.dumps(data).encode(),{'Content-Type':'application/json'}),timeout=90) as f:
+        return json.load(f)['message']['content']
+class Remote(BaseHTTPRequestHandler):
+    def log_message(self,*args): pass
+    def reply(self,t,status=200,kind='text/plain'):
+        self.send_response(status)
+        self.send_header('Content-Type',kind+'; charset=utf-8')
+        self.send_header('Cache-Control','no-store')
+        self.send_header('X-Frame-Options','DENY')
+        self.send_header('X-Content-Type-Options','nosniff')
+        self.end_headers()
+        self.wfile.write(t.encode())
+    def do_GET(self):
+        if self.path!='/': return self.reply('Missing',404)
+        self.reply(PHONE.replace('KEYS',json.dumps(list(controls))),200,'text/html')
+    def do_POST(self):
+        host='%s:%s'%self.server.server_address
+        if self.path!='/command' or self.headers.get('Host')!=host or self.headers.get('Origin')!='http://'+host or not secrets.compare_digest(self.headers.get('X-Liza','').encode(),self.server.key.encode()) or time.monotonic()>self.server.expiry:
+            return self.reply('Invalid or expired code. Restart Android Remote.',403)
+        try:
+            n=int(self.headers.get('Content-Length','0'))
+            if not 0<n<=8192: raise ValueError()
+            self.connection.settimeout(10)
+            d=json.loads(self.rfile.read(n))
+            result=remote_action(d['action'],d.get('q',''))
+        except Exception: return self.reply('Request failed. For AI questions check Ollama on the laptop.',400)
+        self.reply(result)
+def phone_toggle(app):
+    if getattr(app,'server',None):
+        app.server.key='revoked'
+        app.server.expiry=0
+        app.server.shutdown()
+        app.server.server_close()
+        app.server=None
+        app.phone.config(text='Android Remote')
+        return
+    try:
+        with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
+            sock.connect(('192.0.2.1',80))
+            ip=sock.getsockname()[0]
+        if not any(ipaddress.ip_address(ip) in ipaddress.ip_network(n) for n in ['10.0.0.0/8','172.16.0.0/12','192.168.0.0/16']): raise OSError('Connect to private Wi-Fi first.')
+        if not messagebox.askokcancel('Android Remote','Use only trusted private Wi-Fi. Local HTTP is unencrypted. Anyone with the code can use the listed controls for 30 minutes. Continue?'): return
+        srv=ThreadingHTTPServer((ip,0),Remote)
+    except OSError as e: return messagebox.showerror('Android Remote',str(e))
+    srv.key=secrets.token_hex(6)
+    srv.expiry=time.monotonic()+1800
+    app.server=srv
+    threading.Thread(target=srv.serve_forever,args=(.1,),daemon=True).start()
+    app.phone.config(text='Stop Android')
+    app.r.after(1800000,lambda:phone_toggle(app) if app.server is srv else None)
+    messagebox.showinfo('Android Remote','Open in Chrome on the same Wi-Fi:\nhttp://%s:%s/\n\nCode: %s\nTap Test. Stop Android disconnects the remote.'%(ip,srv.server_port,srv.key))
+
+import hashlib
+trust=home/'.liza-phone-hash'
+PAGE="""<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>LIZA Voice</title>
+<style>body{background:black;color:white;font:17px system-ui;margin:6vh auto;max-width:470px;padding:20px}main{border:1px solid #999;border-radius:32px;padding:24px;box-shadow:inset 0 0 28px #fff2;text-align:center}button,input,select{background:#161616;color:white;border:1px solid #666;border-radius:25px;padding:14px;font:inherit;margin:5px;max-width:90%}#mic{background:white;color:black;padding:26px 36px}p{white-space:pre-wrap;overflow-wrap:anywhere}</style>
+<main><h1>L I Z A</h1><section id=pair><input id=code placeholder="One-time laptop code" autocomplete=off type=password><button onclick="call('pair',codeBox.value)">Remember this phone</button></section>
+<p id=out>Connecting…</p><button id=mic>🎙 Speak</button><br><select id=lang><option value=en-IN>English India</option><option value=hi-IN>Hindi</option></select>
+<form><input id=q placeholder="Command or question"><button>Send</button></form><div id=keys></div><small>Buttons, Chrome launch and volume commands (0–99%) run on your laptop. Phone questions use local Ollama. Your browser may process voice online.</small></main>
+<script>
+const e=id=>document.getElementById(id),out=e('out'),codeBox=e('code');
+async function call(action,q=''){out.textContent='Connecting…';try{let r=await fetch('/command',{method:'POST',headers:{'X-Liza':'voice','Content-Type':'application/json'},body:JSON.stringify({action,q})});out.textContent=await r.text();e('pair').hidden=r.status!==403;if(r.ok)codeBox.value=''}catch(err){out.textContent='Check Tailscale and open Voice Remote on the laptop.'}}
+for(let a of KEYS){let b=document.createElement('button');b.textContent=a;b.onclick=()=>call(a);e('keys').append(b)}
+document.querySelector('form').onsubmit=ev=>{ev.preventDefault();call('voice',e('q').value)};
+let rec;e('mic').onclick=()=>{let R=window.SpeechRecognition||window.webkitSpeechRecognition;if(!R||!isSecureContext){out.textContent='Use the keyboard microphone, then Send.';e('q').focus();return}
+rec=new R();rec.lang=e('lang').value;rec.interimResults=true;rec.onstart=()=>out.textContent='Listening…';rec.onerror=v=>out.textContent=v.error+' — try keyboard dictation and Send.';rec.onresult=v=>{let t=v.results[0][0].transcript;e('q').value=t;out.textContent=t;if(v.results[0].isFinal)call('voice',t)};rec.start()};call('Test')
+</script></html>"""
+phone_history=deque(maxlen=10)
+phone_lock=threading.Lock()
+
+def phone_chat(t):
+    with phone_lock:
+        if t.strip().casefold()=='clear chat':
+            phone_history.clear()
+            return 'Phone context cleared.'
+        messages=[dict(role='system',content=persona),*phone_history,dict(role='user',content=t)]
+        data=dict(model=os.getenv('LIZA_MODEL','qwen2.5:1.5b'),stream=False,messages=messages)
+        with urlopen(Request('http://127.0.0.1:11434/api/chat',json.dumps(data).encode(),{'Content-Type':'application/json'}),timeout=90) as f:
+            answer=json.load(f)['message']['content']
+        phone_history.extend((messages[-1],dict(role='assistant',content=answer)))
+        return answer
+
+def voice_action(t):
+    cmd=shortcut(t)
+    if cmd in ('open chrome','open calculator','open notepad','volume up','volume down') or re.fullmatch(r'volume (?:[0-9]|[1-9][0-9])',cmd or ''):
+        return run(cmd)
+    if cmd: return 'Unsupported phone control. No action taken.'
+    k=t.casefold().translate(str.maketrans('.,?!।','     '))
+    k=' '.join(k.split())
+    k=re.sub(r'^(?:hey )?(?:liza|lisa|लीजा|लीसा) ','',k)
+    k=re.sub(r'^(?:(?:can|could) you |please )+','',k)
+    k=re.sub(r' please$','',k)
+    aliases={'volume up':'Volume +','increase volume':'Volume +','volume badhao':'Volume +','आवाज बढ़ाओ':'Volume +','volume down':'Volume −','decrease volume':'Volume −','volume kam karo':'Volume −','mute':'Mute','mute volume':'Mute','play pause':'Play / pause','pause music':'Play / pause','play music':'Play / pause'}
+    for name,hindi in [('Calculator','कैलकुलेटर'),('Notepad','नोटपैड')]:
+        for phrase in ['open '+name.lower(),'open the '+name.lower(),name.lower()+' kholo',hindi+' खोलो','ओपन '+hindi]:
+            aliases[phrase]=name
+    if k in aliases: return remote_action(aliases[k],'')
+    if re.search(r' (?:kaise|कैसे) ',k): return phone_chat(t)
+    if re.match(r'^(open|close|shutdown|restart|delete|sleep|launch|run|turn off|shut down|volume)\b',k):
+        return 'Unsupported phone control. No action taken.'
+    return phone_chat(t)
+class Secure(Remote):
+    def do_GET(self):
+        if self.path!='/': return self.reply('Missing',404)
+        self.reply(PAGE.replace('KEYS',json.dumps(list(controls))),200,'text/html')
+    def do_POST(self):
+        from http.cookies import SimpleCookie
+        origin='https://'+self.headers.get('Host','')
+        if self.path!='/command' or not re.fullmatch(r'https://[a-zA-Z0-9.-]+[.]ts[.]net:8443',self.headers.get('Origin','')) or self.headers.get('X-Liza')!='voice':return self.reply('Denied',403)
+        try:
+            n=int(self.headers['Content-Length'])
+            if not 0<n<=8192:raise ValueError()
+            self.connection.settimeout(10)
+            d=json.loads(self.rfile.read(n));a=d['action'];q=d.get('q','')
+            if not isinstance(q,str) or len(q)>2000:raise ValueError()
+            with self.server.lock:
+                if a=='pair':
+                    if not self.server.key or time.monotonic()>self.server.expiry or not secrets.compare_digest(q.strip().encode(),self.server.key.encode()):return self.reply('Open Voice Remote on laptop for a fresh code.',403)
+                    with phone_lock: phone_history.clear()
+                    token=secrets.token_urlsafe(32)
+                    trust.write_text(hashlib.sha256(token.encode()).hexdigest())
+                    self.server.key=None
+                    self.send_response(200)
+                    self.send_header('Set-Cookie','__Host-liza='+token+'; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000')
+                    self.send_header('Cache-Control','no-store')
+                    self.end_headers();self.wfile.write(b'Paired. Tap Speak.');return
+                c=SimpleCookie(self.headers.get('Cookie',''))
+                if '__Host-liza' not in c or not trust.exists() or time.time()-trust.stat().st_mtime>2592000 or not secrets.compare_digest(hashlib.sha256(c['__Host-liza'].value.encode()).hexdigest(),trust.read_text()):return self.reply('Pair this phone first.',403)
+            result=voice_action(q) if a=='voice' else remote_action(a,q)
+        except Exception:return self.reply('Request failed. Check laptop and Ollama.',400)
+        self.reply(result)
+def secure_start(app):
+    if getattr(app,'secure',None):return
+    srv=ThreadingHTTPServer(('127.0.0.1',48761),Secure)
+    srv.lock=threading.Lock();srv.key=None;srv.expiry=0
+    app.secure=srv
+    threading.Thread(target=srv.serve_forever,daemon=True).start()
+def secure_info(app):
+    try:secure_start(app)
+    except OSError as ex:return messagebox.showerror('Voice Remote',str(ex))
+    srv=app.secure
+    srv.key=secrets.token_hex(6);srv.expiry=time.monotonic()+300
+    win=tk.Toplevel(app.r);win.title('Voice Remote')
+    tk.Label(win,justify='left',padx=20,pady=18,text='Use your private Tailscale HTTPS address on port 8443.\nAlready paired? Open your saved shortcut.\nNew phone code (5 minutes): '+srv.key+'\nPairing replaces the previous phone for up to 30 days.\nKeep LIZA open. Only share the code with your own phone.').pack()
+    def forget():
+        with srv.lock:
+            with phone_lock: phone_history.clear()
+            trust.unlink(missing_ok=True);srv.key=None
+        srv.shutdown();srv.server_close();app.secure=None;win.destroy()
+    tk.Button(win,text='Forget phone and stop',command=forget).pack()
+
+class App:
+    def __init__(self,r):
+        self.r=r
+        self.p=None
+        self.busy=False
+        self.until=0
+        bg='#000000'
+        cyan='#eaeaf0'
+        r.title('LIZA  /  5.0 Preview')
+        r.geometry('780x780')
+        r.minsize(560,560)
+        if os.name=='nt': r.state('zoomed')
+        r.bind('<F11>',lambda e:r.attributes('-fullscreen',not bool(r.attributes('-fullscreen'))))
+        r.bind('<Control-h>',lambda e:self.panel.deiconify())
+        r.configure(bg=bg,padx=20,pady=14)
+        self.orb=tk.Canvas(r,height=224,bg=bg,highlightthickness=0)
+        self.orb.pack(fill='x')
+        self.history=[0]*25
+        r.option_add('*Font','{Segoe UI} 10')
+        for key,value in [('background','#1b1b20'),('foreground','#ffffff'),('relief','flat'),('padX',12),('padY',6)]:
+            r.option_add('*Button.'+key,value)
+        self.animate()
+        self.live=tk.StringVar()
+        tk.Label(r,textvariable=self.live,bg=bg,fg='#ffffff',font=('Segoe UI',14),height=1).pack(fill='x')
+        self.status=tk.StringVar(value='Ready  /  Microphone off')
+        tk.Label(r,textvariable=self.status,bg=bg,fg=cyan,wraplength=480).pack()
+        bar=tk.Frame(r,bg=bg)
+        bar.pack(pady=10)
+        self.mic=tk.Button(bar,text='Enable Hey Liza',command=self.toggle)
+        self.mic.pack(side='left')
+        tk.Button(r,text='Voice preview',command=self.preview).pack(pady=3)
+        self.audio=tk.BooleanVar(value=True)
+        tk.Checkbutton(bar,text='Speak replies',variable=self.audio,bg=bg,fg='white',selectcolor=bg).pack(side='left')
+        self.lang=tk.StringVar(value='Auto')
+        menu=tk.OptionMenu(bar,self.lang,'Auto','English','Hindi','Hinglish')
+        menu.configure(bg='#1b1b20',fg='white',highlightthickness=0,relief='flat')
+        menu.pack(side='left')
+        self.mode=tk.Button(r,text='Local · Enable OpenAI',command=lambda:switch_chat(self))
+        self.mode.pack()
+        self.phone=tk.Button(r,text='Android Remote',command=lambda:phone_toggle(self))
+        self.phone.config(text='Legacy Android Remote (HTTP)')
+        tk.Button(r,text='Voice Remote',command=lambda:secure_info(self)).pack()
+        # Keep the legacy HTTP listener disabled.
+        if trust.exists():
+            try: secure_start(self)
+            except OSError as ex: messagebox.showwarning('Voice Remote',str(ex))
+        shell=tk.Canvas(r,height=68,bg=bg,highlightthickness=0)
+        shell.pack(side='bottom',fill='x')
+        bottom=tk.Frame(shell,bg='#141416')
+        bottom.place(x=24,y=10,relwidth=1,width=-48,height=48)
+        def rim(e):
+            w=e.width-2
+            shell.delete('rim')
+            shell.create_polygon(34,2,w-34,2,w,2,w,34,w,66,w-34,66,34,66,2,66,2,34,2,2,34,2,smooth=True,splinesteps=32,fill='#141416',outline='#aeaeae',tags='rim')
+        shell.bind('<Configure>',rim)
+        tk.Button(bottom,text='Send  →',fg='white',bg='#141416',width=9,command=self.send).pack(side='right',anchor='se')
+        self.auto=tk.BooleanVar(value=True)
+        self.deadline=None
+        self.draft=tk.StringVar()
+        self.hint=tk.StringVar()
+        tk.Checkbutton(r,text='Auto-send to LIZA after 1.2 seconds • Esc to pause',variable=self.auto,command=self.edit,bg=bg,fg=cyan,selectcolor=bg).pack(side='bottom')
+        tk.Label(r,textvariable=self.hint,bg=bg,fg=cyan).pack(side='bottom')
+        self.draft.trace_add('write',self.edit)
+        r.bind('<Escape>',self.pause)
+        self.entry=tk.Entry(bottom,bg='#141416',fg='white',insertbackground=cyan,relief='flat',textvariable=self.draft,font=('Segoe UI',14))
+        self.entry.pack(fill='x',ipady=4)
+        self.entry.bind('<Return>',lambda e:self.send())
+        self.entry.focus_set()
+        self.panel=tk.Toplevel(r)
+        self.panel.title('LIZA   /   Conversation')
+        self.panel.geometry('580x540')
+        self.panel.withdraw()
+        self.panel.protocol('WM_DELETE_WINDOW',self.panel.withdraw)
+        tk.Button(bar,text='History',command=lambda:(self.panel.deiconify(),self.panel.lift())).pack(side='left',padx=8)
+        self.last=tk.Text(r,bg=bg,fg='white',font=('Segoe UI',14),wrap='word',height=3,relief='flat',highlightthickness=0,spacing3=6)
+        self.last.tag_configure('center',justify='center')
+        self.last.pack(fill='both',expand=True,padx=22,pady=10)
+        self.log=ScrolledText(self.panel,bg='#101012',fg='#ffffff',font=('Segoe UI',12),wrap='word',relief='flat',padx=18,pady=14)
+        self.log.pack(fill='both',expand=True)
+
+        self.log.tag_config('name',foreground=cyan)
+        self.write('LIZA','Welcome back, Bhuvan. What shall we work on?')
+        r.protocol('WM_DELETE_WINDOW',self.close)
+        try: self.accent=pref.read_text().strip()
+        except OSError: self.accent='silver'
+        self.tint(self.accent)
+        self.refresh_news()
+        self.poll()
+
+    def refresh_news(self):
+        threading.Thread(target=refresh,daemon=True).start()
+        self.r.after(1800000,self.refresh_news)
+
+    def tint(self,name):
+        self.accent=name
+        color=themes.get(name,themes['amber'])
+        self.log.tag_config('name',foreground=color)
+        self.entry.configure(insertbackground=color)
+        self.mic.configure(fg=color)
+        for bar in self.bars: self.orb.itemconfigure(bar,fill=color)
+
+    def preview(self):
+        if self.busy: return
+        self.busy=True
+        self.status.set('Previewing voice…')
+        sample='नमस्ते भुवन! मैं लीज़ा हूँ। आज क्या करें?' if self.lang.get()=='Hindi' else 'Hey Bhuvan! It’s Liza. I’m happy to hear from you! What shall we build today?'
+        def play():
+            try: speak(sample)
+            finally: events.put(('done',))
+        threading.Thread(target=play,daemon=True).start()
+
+    def animate(self):
+        c=self.orb
+        x=c.winfo_width()/2
+        if getattr(self,'center',None)!=x:
+            self.center=x
+            c.delete('all')
+            half=max(32,x-6)
+            # Silver rim and inward reflection, drawn only on resize.
+            for j in range(20):
+                a,b=x-half+j,x+half-j
+                t,u=6+j,218-j
+                v=221 if j==0 else int(5+90*(.79**j))
+                tone='#%02x%02x%02x'%(v,v,v)
+                c.create_polygon(a,t,b-28,t,b,t,b,t+28,b,u,a+28,u,a,u,a,u-28,a,t,a,t,smooth=True,splinesteps=40,fill=tone)
+            for side in (-1,1):
+                for j in range(19,0,-1):
+                    v=int(9+130*(.82**(j-1)))
+                    c.create_line(x+side*half*.92,194,x+side*half*.60,164,x+side*half*.43,30,smooth=True,splinesteps=60,width=j,fill='#%02x%02x%02x'%(v,v,v))
+            c.create_rectangle(x-82,26,x+82,76,outline="#bcbcbc",width=1)
+            c.create_text(x,51,text='L I Z A',fill='#ffffff',font=('Georgia',19,'bold'))
+            c.create_text(2*x-34,190,anchor="e",text='V O I C E    /    5.0',fill='#bdbdc7',font=('Segoe UI',9))
+            self.bars=[]
+            for i in range(-24,25):
+                color='#ff%02x%02x'%(225-4*abs(i),166-4*abs(i))
+                self.bars.append(c.create_line(0,0,1,1,width=5,fill=color,capstyle='round'))
+            if hasattr(self,'accent'): self.tint(self.accent)
+        stamp,v=level
+        if not self.p or time.monotonic()-stamp>.18: v=0
+        h=self.history
+        h.insert(0,max(v,h[0]*.78))
+        h.pop()
+        for i,item in enumerate(self.bars,-24):
+            d=abs(i)
+            y=1+48*h[d]*(1-d/31)
+            px=x+i*min(11,x/34)
+            c.coords(item,px,115-y,px,115+y)
+        self.r.after(40,self.animate)
+
+    def write(self,name,t):
+        self.last.configure(state='normal')
+        self.last.delete('1.0','end')
+        self.last.insert('end',t,'center')
+        self.last.configure(state='disabled')
+        self.log.config(state='normal')
+        if t=='Chat cleared.': self.log.delete('1.0','end')
+        self.log.insert('end',name+'\n','name')
+        self.log.insert('end',t+'\n\n')
+        self.log.config(state='disabled')
+        self.log.see('end')
+
+    def toggle(self):
+        self.live.set("")
+        self.until=0
+        if self.p:
+            self.p.terminate()
+            self.p=None
+            self.mic.config(text='Enable Hey Liza')
+            self.status.set('Microphone off')
+            return
+        try:
+            self.p=subprocess.Popen(ps(LISTEN),stdout=subprocess.PIPE,creationflags=0x08000000)
+        except OSError as e:
+            self.status.set(str(e))
+            return
+        self.status.set('Starting Windows speech recognition…')
+        self.mic.config(text='Turn mic off')
+        threading.Thread(target=listen,args=(self.p,),daemon=True).start()
+
+    def close(self):
+        if getattr(self,"secure",None): self.secure.shutdown();self.secure.server_close()
+        if getattr(self,"server",None): phone_toggle(self)
+        if self.p: self.p.terminate()
+        self.r.destroy()
+
+    def pause(self,event=None):
+        if self.r.attributes("-fullscreen"):
+            self.r.attributes("-fullscreen",False)
+            return
+        self.auto.set(False)
+        self.edit()
+
+    def edit(self,*args):
+        self.deadline=None
+        self.hint.set('')
+        if self.auto.get() and self.draft.get().strip():
+            if manual_only(self.draft.get()):
+                self.hint.set('Press Enter to confirm this command.')
+            else:
+                self.deadline=time.monotonic()+1.2
+
+    def tick(self):
+        if self.deadline is None: return
+        if self.busy:
+            self.deadline=time.monotonic()+1.2
+            self.hint.set('Waiting for current reply…')
+            return
+        left=self.deadline-time.monotonic()
+        if left>0:
+            self.hint.set('Sending to LIZA in '+format(left,'.1f')+' s • Esc cancels')
+        else:
+            self.deadline=None
+            self.send()
+
+    def send(self,cmd=None):
+        s=(cmd or self.entry.get()).strip()
+        if self.busy or not s: return
+        if cmd is None: self.entry.delete(0,'end')
+        self.busy=True
+        self.until=0
+        self.write('YOU',s)
+        self.status.set('Working…')
+        threading.Thread(target=worker,args=(s,self.lang.get(),cmd is not None,self.audio.get()),daemon=True).start()
+
+    def poll(self):
+        self.tick()
+        if self.until and time.monotonic()>self.until:
+            self.until=0
+            self.status.set('Waiting for Hey Liza')
+        while not events.empty():
+            e=events.get()
+            if e[0]=='theme': self.tint(e[1])
+            elif e[0]=='answer': self.write('LIZA',e[1])
+            elif e[0]=='status': self.write('SYSTEM',e[1])
+            elif e[0]=='done':
+                self.busy=False
+                self.status.set('Waiting for Hey Liza' if self.p else 'Ready / Microphone off')
+            elif e[1] is self.p:
+                if e[0]=='partial': self.live.set(e[2][-48:])
+                elif e[0]=='mic': self.status.set(e[2])
+                elif e[0]=='armed':
+                    self.until=e[2]
+                    self.status.set('Listening for your command / 15 seconds')
+                elif e[0]=='voice': self.send(e[2])
+                elif e[0]=='ended':
+                    self.live.set('')
+                    self.p=None
+                    self.mic.config(text='Enable Hey Liza')
+                    self.status.set('Mic stopped. Check microphone permissions and Windows desktop speech recognizer. Win + H is available separately.')
+        self.r.after(25,self.poll)
+
+if __name__=='__main__':
+    if os.name=='nt':
+        import ctypes
+        try: ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        except Exception: pass
+    root=tk.Tk()
+    App(root)
+    root.mainloop()
+
+
+
