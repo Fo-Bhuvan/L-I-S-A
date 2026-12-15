@@ -587,13 +587,20 @@ def phone_toggle(app):
 
 import hashlib
 trust=home/'.liza-phone-hash'
-PAGE="""<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>LIZA Voice</title>
+PAGE="""<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#0b101a"><title>LIZA Voice</title>
 <style>body{background:black;color:white;font:17px system-ui;margin:6vh auto;max-width:470px;padding:20px}main{border:1px solid #999;border-radius:32px;padding:24px;box-shadow:inset 0 0 28px #fff2;text-align:center}button,input,select{background:#161616;color:white;border:1px solid #666;border-radius:25px;padding:14px;font:inherit;margin:5px;max-width:90%}#mic{background:white;color:black;padding:26px 36px}p{white-space:pre-wrap;overflow-wrap:anywhere}</style>
-<main><h1>L I Z A</h1><section id=pair><input id=code placeholder="One-time laptop code" autocomplete=off type=password><button onclick="call('pair',codeBox.value)">Remember this phone</button></section>
-<p id=out>Connecting…</p><button id=mic>🎙 Speak</button><br><select id=lang><option value=en-IN>English India</option><option value=hi-IN>Hindi</option></select>
-<form><input id=q placeholder="Command or question"><button>Send</button></form><div id=keys></div><small>Buttons, Chrome launch and volume commands (0–99%) run on your laptop. Phone questions use local Ollama. Your browser may process voice online.</small></main>
+<main><h1>L I Z A</h1><div style="color:#68ead9">WINDOWS · VOICE REMOTE</div>
+<button hidden id=install>Install LIZA</button>
+<section id=pair><input id=code placeholder="One-time laptop code" autocomplete=off type=password><button onclick="call('pair',codeBox.value)">Remember this phone</button></section>
+<p id=out>Connecting…</p><button onclick="call('voice','open liza')">Open LIZA on laptop</button>
+<button onclick="call('voice','open spotify')">Spotify</button><br><button id=mic>🎙 Speak</button><br><select id=lang><option value=en-IN>English India</option><option value=hi-IN>Hindi</option></select>
+<form><input id=q placeholder="Command or question"><button>Send</button></form><div id=keys></div><small>Buttons, Chrome and Spotify launch and volume commands (0–99%) run on your laptop. Phone questions use local Ollama. Your browser may process voice online.</small></main>
 <script>
 const e=id=>document.getElementById(id),out=e('out'),codeBox=e('code');
+window.addEventListener('beforeinstallprompt',ev=>{
+ ev.preventDefault(); const b=e('install'); b.hidden=false;
+ b.onclick=()=>{ev.prompt();b.hidden=true}
+});
 async function call(action,q=''){out.textContent='Connecting…';try{let r=await fetch('/command',{method:'POST',headers:{'X-Liza':'voice','Content-Type':'application/json'},body:JSON.stringify({action,q})});out.textContent=await r.text();e('pair').hidden=r.status!==403;if(r.ok)codeBox.value=''}catch(err){out.textContent='Check Tailscale and open Voice Remote on the laptop.'}}
 for(let a of KEYS){let b=document.createElement('button');b.textContent=a;b.onclick=()=>call(a);e('keys').append(b)}
 document.querySelector('form').onsubmit=ev=>{ev.preventDefault();call('voice',e('q').value)};
@@ -616,8 +623,14 @@ def phone_chat(t):
         return answer
 
 def voice_action(t):
-    cmd=shortcut(t)
-    if cmd in ('open chrome','open calculator','open notepad','volume up','volume down') or re.fullmatch(r'volume (?:[0-9]|[1-9][0-9])',cmd or ''):
+    phrase=' '.join(t.strip(' .,!?।').casefold().split())
+    phrase=re.sub(r'^(?:hey liza[, ]+)?(?:please )?(?:(?:laptop|लैपटॉप) (?:pe|par|पर|में|mein) )?', '',phrase)
+    phrase=re.sub(r' (?:on (?:my |the )?laptop|laptop (?:pe|par|mein)|लैपटॉप पर)$','',phrase)
+    if phrase in ('open liza','show liza','liza kholo','लीजा खोलो','लीज़ा खोलो','start liza'):
+        events.put(('show_liza',None))
+        return 'Requested LIZA window on laptop.'
+    cmd=shortcut(phrase)
+    if cmd in ('open spotify','open chrome','open calculator','open notepad','volume up','volume down') or re.fullmatch(r'volume (?:[0-9]|[1-9][0-9])',cmd or ''):
         return run(cmd)
     if cmd: return 'Unsupported phone control. No action taken.'
     k=t.casefold().translate(str.maketrans('.,?!।','     '))
@@ -634,8 +647,21 @@ def voice_action(t):
     if re.match(r'^(open|close|shutdown|restart|delete|sleep|launch|run|turn off|shut down|volume)\b',k):
         return 'Unsupported phone control. No action taken.'
     return phone_chat(t)
+ICONS={'/icon192.png': 'iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAIAAADdvvtQAAAFG0lEQVR4nO3dMXLbShBF0ZHLmRVYqZx7H1qIV+eFeB/KFSvRAhxMFYq2SBDkw3S/HtwTOXAVicZlA6Cs/x++fX9uwL2+ZL8B1EZAkBAQJAQECQFBQkCQEBAkBAQJAUFCQJAQECQEBAkBQUJAkBAQJAQECQFBQkCQEBAkBAQJAUFCQJAQECQEBAkBQUJAkBAQJAQECQFBQkCQEBAkBATJ1+w3cES/Xv/0P/z++ZL7TnRsoEy/Xv8sMRX1wH/iLtilYopuIzaQi6LbiIC8lGuoTEDlJnvWlqOotYpqBNQHWmisuioHW+Am+r9RFr3ZPLU9Dv+DtQ7o7KD9Z7rRHBn5XsIuzbfKbr9qexbOh2y6ga6OzPlDeauNfXgesuMGcv7AjfD758uWODzHYhfQljF5fhZFRRvyCuiw9XQVGzK6BzrUfc+6QqNw2UCFRhbg6sH67CGLgKjnsyoN5QdEPZeUaCg5IOpZ599QZkDUs4V5Q/mXsEuoZ+E8irSA1j83ziNLsT6QxCWUExD13MGzoYSAqOduhg153QNRz1VuI4oOKP2xc27x4w39WVj8xevj/W3LX3t8+rH7Sw/lcxvgcglz28zmfMYVF9DKh8ZnHIWsDC3yQuaygVBUUECsnxEclhAbCJKIgFg/46QvocwNRD27yB3j8ID45jBRwPDTNhDrZ0eJwxwbEOsn3ehTkLOBWD+7yxrpwIBYPyaGngi+B4IkISCuX4OkDHZUQFy/rIw7HdEbiPUzVPx4uQeChIAgGRIQN0CGBp2U0A3EDVCA4CFzCYOEgCDZP6DJ/ndGFV0a9YjbIDYQJAQECQFBQkCQEBAkOwfEI5iJsAcxNhAkBAQJAUFCQJAQECQEBAkBQUJAkBAQJAQECQFBQkCQEBAkBAQJAUGyc0CRvw+AFWH/MIsNBAkBQUJAkBAQJAQEyf4B8SCWLvJ3Y9hAkBAQJKEBcRULEDzkIQHxe6iGBp0ULmGQEBAk0QFxGzRU/HhHBcRtkJVxpyPhEsYSGiRlsF/jX9LQx/tb8Cs+Pv0IfsVBBm4grmImhp6InKcwrmK7yxrp2IBYQulGn4K074FYQjtKHObwgFhCiQKGn/lNNEtoF7ljfPj2/TngZVYOMnhFxT+xn7XXY3z6YPlZGCRBAa18GriQ3S19/TQ2EERxAbGE9uWwfprPBqKhm/iMK+gpbLF+5HxptIXVDKM3EIkMFT9el0tY57OZbbmNKCGg9U+J24CsWF28upwNREN3MKynJV7CaOgmnvU0t3ugUzS0cB5FZkBXPzfOgwtzdQi5D7bJG4iG1pnX09IDajR0mX89zSGgRkPnlKinmQTUaOhfVepp8T8LW7elEp/ZjVBuAi4bqNsymolXUbl6mltA7cANVaynuV3CFhsTMRzoHUofrGlA7ZY14znZLSY4RrtL2GL7yIpe0SaopzlvoMUcgz410xEVCKjduGOchz7NgSxqBNTuuk75nIDSb35dmYC6cmei3Bu+VbGAmnbLHHNu/N/hjuoF1IlPXiPOk+FbClA1oG7HB/hbz1/iS1upHVBX9HugVjydboaAuloZTZBON09AnX9G06TTzRZQ55nRZOl0cwa0cChpym4Wkwd0KjKmuaM5daCATo2I6TjRnDpoQJ/dmtQxc/mMgCDx/QdlKIGAICEgSAgIEgKChIAgISBICAgSAoKEgCAhIEgICBICgoSAICEgSAgIEgKChIAgISBICAgSAoKEgCAhIEgICBICguQvKZ3GuClGR6kAAAAASUVORK5CYII=', '/icon512.png': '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'}
+MANIFEST=dict(name='LIZA Voice Remote',short_name='LIZA',start_url='/',scope='/',
+              display='standalone',theme_color='#0b101a',background_color='#0b101a',
+              icons=[dict(src='/icon%d.png'%n,sizes='%dx%d'%(n,n),type='image/png') for n in (192,512)])
 class Secure(Remote):
     def do_GET(self):
+        if self.path=='/manifest.webmanifest':
+            return self.reply(json.dumps(MANIFEST),200,'application/manifest+json')
+        if self.path in ICONS:
+            data=base64.b64decode(ICONS[self.path])
+            self.send_response(200)
+            self.send_header('Content-Type','image/png')
+            self.send_header('Content-Length',str(len(data)))
+            self.end_headers()
+            return self.wfile.write(data)
         if self.path!='/': return self.reply('Missing',404)
         self.reply(PAGE.replace('KEYS',json.dumps(list(controls))),200,'text/html')
     def do_POST(self):
@@ -915,7 +941,10 @@ class App:
             self.status.set('Waiting for Hey Liza')
         while not events.empty():
             e=events.get()
-            if e[0]=='theme': self.tint(e[1])
+            if e[0]=='show_liza':
+                self.r.deiconify()
+                self.r.lift()
+            elif e[0]=='theme': self.tint(e[1])
             elif e[0]=='answer': self.write('LIZA',e[1])
             elif e[0]=='status': self.write('SYSTEM',e[1])
             elif e[0]=='done':
