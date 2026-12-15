@@ -1,4 +1,17 @@
-# LIZA 4.1 Black Glass · Windows assistant
+# LIZA 5.0 Preview · Windows and phone
+
+[Download 5.0 ZIP](https://github.com/Fo-Bhuvan/L-I-S-A/archive/725af90226d7d74e89d00da102e741283b1c1562.zip) · [Windows source](./LIZA5.pyw) · [Offline tests](./test_liza5.py)
+
+1. Extract the ZIP, exit older versions and run **LIZA5.pyw** with Python 3.10+ and Tk on Windows. Keep Windows awake and signed in. Minimize LIZA to leave the remote available.
+2. Open **Voice Remote**. With Tailscale connected on both devices, use the full HTTPS link reported by `tailscale serve status` on port 8443. It must forward to `http://127.0.0.1:48761`. If the phone cannot resolve the name, pairing cannot start. Check the exact hostname on the phone against the laptop. Never bypass certificate warnings.
+3. On your phone enter the private five-minute code and choose **Remember this phone**. A new pairing replaces the old phone. Use **Install LIZA** if offered, or Add to Home screen. Re-pair if the installed app requests it.
+4. Tap **Speak** and allow microphone access or type a command. Try “open LIZA”, “laptop pe Spotify kholo” or “volume kam karo”. Spotify needs its Windows app installed. The remote can restore a minimized window. A closed app or sleeping PC cannot receive these requests. No watch client is included.
+
+Desktop and phone chats use local Ollama by default (`qwen2.5:1.5b`, configurable via `LIZA_MODEL`). **Enable OpenAI** optionally sends new desktop chat and up to eight recent cloud turns to OpenAI with a session-only API key. API usage can cost money. Switch back to clear cloud context. Phone chat uses five separate local turns. Browser dictation may process audio online.
+
+Run `python test_liza5.py` for simulated checks. Real Windows actions, microphone, API access and phone installation still need device testing.
+
+## LIZA 4.1 Black Glass · Windows assistant
 
 [Download 4.1 ZIP](https://github.com/Fo-Bhuvan/L-I-S-A/archive/434fa65acb2602e16034969bfc8db46190535400.zip) · [View LIZA4.1.pyw](./LIZA4.1.pyw)
 
