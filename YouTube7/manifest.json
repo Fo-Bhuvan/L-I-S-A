@@ -1,0 +1,19 @@
+{
+  "name": "LIZA 7 \u2022 YouTube controls",
+  "version": "7.0.0",
+  "manifest_version": 3,
+  "permissions": [
+    "scripting",
+    "alarms"
+  ],
+  "host_permissions": [
+    "https://www.youtube.com/*"
+  ],
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "action": {
+    "default_title": "Reconnect LIZA"
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA2Axr5QcnMK9jvIEVC+7Jh812TSHNyocJ86uBvhXPHjMzjtM6jXpOC5Kh1gXBiaSqDh4PwiUOX9RNRY3HNCd4MMWpVTmmOU/Dm7fQ4aO+hDk65GmC7AuTq0BOeBftghDKHbtNLr0tYUFoxdj1N7YZisG4pYtgW2hFlYGDJPiUSlC9G/FpidO7/1G9cESn8z3tlMn1jVUR/OqDBBC22O17TkoVYzpxFWrEJP2v6pC9TYUGoBjLVbI0eO4ht7B2xzECl5giyU0QEDB1/Lk4WezU0X5q8PrgVfJTilBBqoaK3GbBsHvMK0Twhq9F8eTjAfN+oyH36X31DfM0IurYtahXpQIDAQAB"
+}

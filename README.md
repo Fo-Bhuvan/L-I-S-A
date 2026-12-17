@@ -1,3 +1,48 @@
+# LIZA 7.0 Preview
+
+Windows assistant with spoken shortcuts, streaming desktop chat, a reactive violet waveform and work, study and personal modes. This preview carries forward the 5.0 code. Older versions remain in this repository.
+
+## Start on Windows
+
+1. Download the ZIP from the 7.0 branch and extract it. Close older LIZA windows. Use Python 3.11–3.13 with Tk and Windows PowerShell. Keep the files together.
+2. Run **Start-LIZA-7.cmd**. Try typing **calculate 15 percent of 800**. The answer should be 120. Enable **Hey Liza** for Windows speech recognition. Try “Hey Liza, open calculator”. You can also use Win + H or type and press Enter. Auto-send is opt-in. Esc pauses it.
+3. For local AI chat, install Ollama and run `ollama pull qwen2.5:1.5b`. Choose Hinglish on the left. Optional OpenAI chat uses your own paid API key. Never put a key in the code. Only recognized commands operate the PC. Replies depend on your model and installed Windows voices. Desktop chat displays partial text and can begin speaking the first sentence early. Fast commands bypass the language model.
+
+## YouTube on Chrome, Edge or Brave
+
+1. Open a terminal in the extracted folder. Run **py -3 -m pip install -r LIZA7-requirements.txt** then restart LIZA. Keep it running.
+2. Open the browser’s Extensions page, enable Developer mode, choose Load unpacked and select **YouTube7**. Review its permissions first. Load it in one browser profile. Click the extension icon to reconnect after restarting LIZA, or wait for its periodic reconnect.
+3. Open a YouTube video, play once, then pause. Say **Hey Liza, resume YouTube**. Try **pause YouTube**, **next on YouTube** or **previous on YouTube**. If several videos are open, select the intended tab first.
+4. **Search YouTube for IoT** opens results without the extension. **Play Iktara on YouTube** or **YouTube pe Iktara chala do** opens a search and attempts the first standard video. Results may differ. Ads, consent screens, autoplay rules and site changes may interrupt playback. Check the player if no confirmation arrives.
+
+The optional bridge listens on loopback port 48767 and checks extension origin. The extension accepts only YouTube media commands, never general PC commands. Local software is trusted. Origin checking does not authenticate other local processes. Disable the extension if unused.
+
+## Daily use
+
+| Try | What happens |
+|---|---|
+| Work mode | Requests Visual Studio Code and opens GitHub |
+| Study mode | Opens Notepad and Calculator and sets a 25-minute reminder |
+| Personal mode | Requests Spotify and lists pending tasks |
+| Open Firefox, VS Code kholo | Uses the exact Windows Start menu name or a supported alias |
+| Open Gmail, open calendar, open example.com | Opens a shortcut or HTTPS domain |
+| Open downloads, close Notepad, volume 30 percent, Spotify next song | Uses Windows controls |
+| Add task Finish revision, show tasks, done 1 | Use the task number LIZA shows |
+| Remind me in 10 minutes to stretch, show reminders, cancel reminder 1 | Local reminders appear while running. Overdue reminders appear on reopening |
+| Note Learn Python, find note Python | Saves and searches local notes |
+| Calculate (12 + 4) / 2, 15 percent of 600 | Basic arithmetic and percentages |
+| Shutdown, restart, sleep | Repeat the matching confirmation within 30 seconds or say cancel |
+
+Keep the mic off around untrusted speakers. No arbitrary shell execution, unattended PC control, wake from shutdown, or automatic messaging. Local tasks, reminders and memories use the same plaintext SQLite database as the desktop app. Review recognized speech before acting on critical information.
+
+## Phone and verification
+
+Use **Voice Remote** with the existing Tailscale HTTPS setup described below. Phone actions remain restricted. Paired phones can also pause or resume YouTube and do basic arithmetic. An unresolved private hostname still needs fixing on your devices. No standalone watch app is included.
+
+Run **py -3 test_liza7.py**. Tests simulate model and OS calls. Real Windows playback, audio, pairing, app availability and response latency need testing on your devices. Earlier sections below document older versions.
+
+---
+
 # LIZA 5.0 Preview · Windows and phone
 
 [Download 5.0 ZIP](https://github.com/Fo-Bhuvan/L-I-S-A/archive/725af90226d7d74e89d00da102e741283b1c1562.zip) · [Windows source](./LIZA5.pyw) · [Offline tests](./test_liza5.py)
